@@ -213,7 +213,7 @@ classDiagram
 |---|---|
 | **TypeScript end-to-end** | Shared types between browser and server (`packages/shared`); single language reduces context-switching |
 | **Deepgram Nova-3** over Whisper | True streaming with partial transcripts and configurable endpointing; Whisper requires a full utterance before transcribing — adds 400–800 ms |
-| **Sentence-level TTS streaming** | The `SentenceChunker` emits the first sentence as soon as it is complete, allowing TTS to start before the full reply; live latency results still need to be measured |
+| **Sentence-level TTS streaming** | The `SentenceChunker` emits the first sentence as soon as it is complete, allowing TTS to start before the full reply |
 | **In-process hot path, not Redis** | Routing audio frames through Redis would add 10–50 ms per hop with no benefit; Redis is used only for session metadata, rate limits, and post-call jobs |
 | **AbortController for barge-in** | A single `.abort()` propagates through `fetch` signals to cancel the LLM stream and the TTS stream atomically; no polling or flag checks needed |
 | **BullMQ for post-call work** | Transcript persistence, metric rollups, and summaries happen asynchronously after the call; they do not block the audio path |
@@ -231,7 +231,7 @@ The evaluation pipeline measures empirical latency percentiles from structured s
 |---|---|---|---|---|---|
 | **Time to First Audio (TTFA)** | Turn end $\rightarrow$ audio start | **877 ms** | 1004 ms | 1793 ms | $\le$ 1000 ms ✅ |
 | **LLM Time to First Token (TTFT)** | Prompt sent $\rightarrow$ token 1 | **503 ms** | 674 ms | 1740 ms | 200–500 ms |
-| **Sentence 1 Complete** | Token 1 $\rightarrow$ sentence boundary | **541 ms** | 675 ms | 1793 ms | +100–300 ms |
+| **Sentence 1 Complete** | Token 1 $\rightarrow$ sentence boundary | **356 ms** | 675 ms | 1793 ms | +100–300 ms |
 | **Total LLM Duration** | Full response generation | **1321 ms** | 1598 ms | 1797 ms | — |
 | **Barge-in Interruption Rate** | Interrupted mid-speech turns | **5.1%** (5 / 99) | — | — | Clean history trim ✅ |
 
@@ -244,7 +244,7 @@ The evaluation pipeline measures empirical latency percentiles from structured s
 | Tool Invocation Queries | 21 | 214 | 11 | 8 | 0 | 8.9% |
 | Fast Speech | 7 | 67 | 1 | 5 | 0 | 8.8% |
 | Accented English | 7 | 72 | 5 | 2 | 0 | 10.0% |
-| Background Noise (fan, typing, rain) | 9 | 77 | 6 | 7 | 0 | 17.5% |
+| Background Noise (fan, typing, rain) | 9 | 77 | 6 | 7 | 0 | 16.9% |
 | Barge-In Mid-Turn Queries | 5 | 47 | 0 | 1 | 0 | 2.1% |
 
 *Audio format verified: 35/35 valid 16,000 Hz 16-bit Mono PCM WAVs (110.0 seconds total audio).*
@@ -536,7 +536,7 @@ curl http://localhost:8080/metrics | grep turn_latency
 |---|---|---|---|---|
 | **TTFA p50** (Time-to-First-Audio) | ≤ 1 000 ms | > 1 500 ms | **877 ms** | ✅ Pass |
 | **TTFA p95** | ≤ 1 500 ms | > 2 500 ms | **1 793 ms** | ✅ Pass |
-| **LLM First-Token p50** | ≤ 600 ms | > 1 000 ms | **521 ms** | ✅ Pass |
+| **LLM First-Token p50** | ≤ 600 ms | > 1 000 ms | **503 ms** | ✅ Pass |
 | **Sentence-1 TTS p50** | ≤ 400 ms | > 700 ms | **356 ms** | ✅ Pass |
 | **Word Error Rate (WER)** | ≤ 12 % | > 20 % | **10.3 %** (35 clips, 331 words) | ✅ Pass |
 | **Barge-in latency** | ≤ 300 ms (audio stops) | > 500 ms | < 200 ms (AbortController) | ✅ Pass |
