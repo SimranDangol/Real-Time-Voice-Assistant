@@ -465,7 +465,7 @@ A complete end-to-end test covers four layers: unit tests, integration smoke tes
 pnpm --dir apps/server test
 ```
 
-Expected output — **14 passing, 0 failing** across 6 suites:
+Expected output — **15 passing, 0 failing** across 7 suites:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -475,6 +475,7 @@ Expected output — **14 passing, 0 failing** across 6 suites:
 | Week 3: Voice Tools | 3 | `get_current_time`, `set_reminder`, `get_weather` with cache |
 | Week 3: Rate Limiting & Cache | 2 | Sliding-window rate limit, TTL cache entries |
 | Week 3: Prometheus Observability Metrics | 1 | Turn latency histogram |
+| WebSocket Backpressure | 1 | Frame drop at high-water mark |
 
 ### 2 — Integration Smoke Test (servers must be running)
 
