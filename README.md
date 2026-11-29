@@ -1,7 +1,8 @@
 # Real-Time Voice Assistant
 
-[![Frontend](https://img.shields.io/badge/Frontend-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://real-time-voice-assistant-acno.vercel.app)
-[![Backend](https://img.shields.io/badge/Backend-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://real-time-voice-assistant-ajzb.onrender.com)
+🚀 [Live Demo](https://real-time-voice-assistant-acno.vercel.app/)
+
+> ⏱️ First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
 A browser-based voice assistant targeting **sub-second time-to-first-audio** with real-time streaming transcription, LLM reasoning with function calling, barge-in cancellation, and streaming TTS.
 
