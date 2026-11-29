@@ -5,6 +5,7 @@ import { issueToken, verifyToken } from "../auth.js";
 import { executeTool } from "../tools/index.js";
 import { checkRateLimit, setCachedToolResult, getCachedToolResult, closeRedis } from "../redis.js";
 import { prometheusRegistry, TurnTimer } from "../metrics.js";
+import { shouldDropBinaryFrame, MAX_WS_BUFFERED_BYTES } from "../ws/session.js";
 
 describe("Week 3: Barge-in & Turn Management", () => {
   it("creates turns and generates unique turn IDs", () => {
@@ -132,5 +133,13 @@ describe("Week 3: Prometheus Observability Metrics", () => {
 
   after(async () => {
     await closeRedis();
+  });
+});
+
+describe("WebSocket Backpressure", () => {
+  it("allows binary frames at or below the high-water mark and drops above it", () => {
+    assert.equal(shouldDropBinaryFrame(0), false);
+    assert.equal(shouldDropBinaryFrame(MAX_WS_BUFFERED_BYTES), false);
+    assert.equal(shouldDropBinaryFrame(MAX_WS_BUFFERED_BYTES + 1), true);
   });
 });

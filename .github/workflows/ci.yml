@@ -5,6 +5,10 @@ on:
     branches: [main, feat/*, barge-in-tools, llm-tts-pipeline]
   pull_request:
     branches: [main]
+  schedule:
+    # Nightly CI & evaluation gate at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
 
 jobs:
   validate:

@@ -19,6 +19,17 @@ import { captureError } from "../sentry.js";
 
 type SessionState = "idle" | "listening" | "thinking" | "speaking";
 
+/** High-water mark (256 KB) for outbound WebSocket backpressure. */
+export const MAX_WS_BUFFERED_BYTES = 256 * 1024;
+
+/** Return true when the client's send buffer exceeds the backpressure limit. */
+export function shouldDropBinaryFrame(
+  bufferedAmount: number,
+  maxBytes: number = MAX_WS_BUFFERED_BYTES
+): boolean {
+  return bufferedAmount > maxBytes;
+}
+
 /** Send a typed JSON message to the browser. */
 function send(socket: WebSocket, msg: ServerMessage): void {
   if (socket.readyState === socket.OPEN) {
@@ -26,11 +37,12 @@ function send(socket: WebSocket, msg: ServerMessage): void {
   }
 }
 
-/** Send a binary audio chunk to the browser. */
-function sendBinary(socket: WebSocket, data: Buffer): void {
-  if (socket.readyState === socket.OPEN) {
-    socket.send(data, { binary: true });
-  }
+/** Send a binary audio chunk to the browser, dropping frames under backpressure. */
+function sendBinary(socket: WebSocket, data: Buffer): boolean {
+  if (socket.readyState !== socket.OPEN) return false;
+  if (shouldDropBinaryFrame(socket.bufferedAmount)) return false;
+  socket.send(data, { binary: true });
+  return true;
 }
 
 interface TtsHandle {
@@ -121,8 +133,14 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
           lastAudioTurnId = turnId;
           send(socket, { type: "audio.turn", turnId });
         }
-        sendBinary(socket, chunk);
-        log.info({ turnId, bytes: chunk.length }, "Sent PCM audio chunk to client");
+        if (sendBinary(socket, chunk)) {
+          log.info({ turnId, bytes: chunk.length }, "Sent PCM audio chunk to client");
+        } else {
+          log.warn(
+            { turnId, bufferedAmount: socket.bufferedAmount, bytes: chunk.length },
+            "Dropped PCM audio chunk due to WebSocket backpressure"
+          );
+        }
       } else {
         log.warn({ bytes: chunk.length }, "Dropped audio chunk: no active turn ID");
       }
