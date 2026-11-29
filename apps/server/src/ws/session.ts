@@ -16,19 +16,11 @@ import {
 } from "../redis.js";
 import { enqueuePostCallSummary, type TurnSummary } from "../queue.js";
 import { captureError } from "../sentry.js";
+import { MAX_WS_BUFFERED_BYTES, shouldDropBinaryFrame } from "./backpressure.js";
+
+export { MAX_WS_BUFFERED_BYTES, shouldDropBinaryFrame };
 
 type SessionState = "idle" | "listening" | "thinking" | "speaking";
-
-/** High-water mark (256 KB) for outbound WebSocket backpressure. */
-export const MAX_WS_BUFFERED_BYTES = 256 * 1024;
-
-/** Return true when the client's send buffer exceeds the backpressure limit. */
-export function shouldDropBinaryFrame(
-  bufferedAmount: number,
-  maxBytes: number = MAX_WS_BUFFERED_BYTES
-): boolean {
-  return bufferedAmount > maxBytes;
-}
 
 /** Send a typed JSON message to the browser. */
 function send(socket: WebSocket, msg: ServerMessage): void {

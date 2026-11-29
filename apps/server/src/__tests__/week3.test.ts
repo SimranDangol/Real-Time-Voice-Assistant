@@ -5,7 +5,7 @@ import { issueToken, verifyToken } from "../auth.js";
 import { executeTool } from "../tools/index.js";
 import { checkRateLimit, setCachedToolResult, getCachedToolResult, closeRedis } from "../redis.js";
 import { prometheusRegistry, TurnTimer } from "../metrics.js";
-import { shouldDropBinaryFrame, MAX_WS_BUFFERED_BYTES } from "../ws/session.js";
+import { shouldDropBinaryFrame, MAX_WS_BUFFERED_BYTES } from "../ws/backpressure.js";
 
 describe("Week 3: Barge-in & Turn Management", () => {
   it("creates turns and generates unique turn IDs", () => {
