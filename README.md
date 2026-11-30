@@ -1,6 +1,6 @@
 # Real-Time Voice Assistant
 
-🚀 [Live Demo](https://real-time-voice-assistant-acno.vercel.app/) · [API Docs](https://real-time-voice-assistant-ajzb.onrender.com/)
+🚀 [Live Demo](https://real-time-voice-assistant-acno.vercel.app/)
 
 > ⏱️ First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
