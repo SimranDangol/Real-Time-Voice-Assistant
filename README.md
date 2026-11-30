@@ -10,9 +10,7 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 ## Demo Screenshots
 
-![Real-Time Voice Assistant Overview](docs/app-preview-1.png)
-
-![Real-Time Voice Assistant Dialogue Stream](docs/app-preview-2.png)
+![Real-Time Voice Assistant](docs/app-preview-1.png)
 
 ---
 
