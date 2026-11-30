@@ -8,8 +8,6 @@ export default function Home() {
   const {
     isListening,
     isConnecting,
-    connectingStatus,
-    serverStatus,
     assistantState,
     transcripts,
     metrics,
@@ -44,26 +42,6 @@ export default function Home() {
             <span className="text-[11px] font-mono font-medium tracking-wide px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 shadow-sm">
               Real-Time
             </span>
-
-            {/* Cloud Backend Readiness Pill */}
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-800/80 border border-zinc-700/60 text-[11px] font-mono ml-1">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  serverStatus === "online"
-                    ? "bg-emerald-400"
-                    : serverStatus === "waking"
-                    ? "bg-amber-400 animate-pulse"
-                    : "bg-zinc-400"
-                }`}
-              />
-              <span className="text-zinc-300">
-                {serverStatus === "online"
-                  ? "API Online"
-                  : serverStatus === "waking"
-                  ? "Waking Server..."
-                  : "Checking..."}
-              </span>
-            </div>
           </div>
         </div>
 
@@ -129,7 +107,7 @@ export default function Home() {
             <AudioVisualizer state={assistantState} isActive={isListening} />
             <div className="min-h-[22px] text-xs font-mono text-center text-zinc-400 mt-2">
               {isConnecting ? (
-                <span className="text-amber-300 animate-pulse">{connectingStatus}</span>
+                <span className="text-zinc-400 animate-pulse">Connecting to voice assistant...</span>
               ) : !isListening ? (
                 "Tap below to begin conversation"
               ) : assistantState === "listening" ? (
@@ -156,11 +134,11 @@ export default function Home() {
               >
                 {isConnecting ? (
                   <>
-                    <svg className="animate-spin -ml-1 mr-1.5 h-4 w-4 text-amber-400" fill="none" viewBox="0 0 24 24">
+                    <svg className="animate-spin -ml-1 mr-1.5 h-4 w-4 text-zinc-300" fill="none" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
                     </svg>
-                    <span>{connectingStatus}</span>
+                    <span>Connecting...</span>
                   </>
                 ) : (
                   <span>Start Session</span>
