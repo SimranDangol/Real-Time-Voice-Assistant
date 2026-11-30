@@ -7,6 +7,9 @@ import { AudioVisualizer } from "@/components/AudioVisualizer";
 export default function Home() {
   const {
     isListening,
+    isConnecting,
+    connectingStatus,
+    serverStatus,
     assistantState,
     transcripts,
     metrics,
@@ -29,6 +32,8 @@ export default function Home() {
                   : assistantState === "thinking"
                   ? "bg-blue-400 animate-pulse"
                   : "bg-purple-400 animate-pulse"
+                : isConnecting
+                ? "bg-amber-400 animate-pulse"
                 : "bg-emerald-500"
             }`}
           />
@@ -39,6 +44,26 @@ export default function Home() {
             <span className="text-[11px] font-mono font-medium tracking-wide px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/40 shadow-sm">
               Real-Time
             </span>
+
+            {/* Cloud Backend Readiness Pill */}
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-800/80 border border-zinc-700/60 text-[11px] font-mono ml-1">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  serverStatus === "online"
+                    ? "bg-emerald-400"
+                    : serverStatus === "waking"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-zinc-400"
+                }`}
+              />
+              <span className="text-zinc-300">
+                {serverStatus === "online"
+                  ? "API Online"
+                  : serverStatus === "waking"
+                  ? "Waking Server..."
+                  : "Checking..."}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -103,13 +128,17 @@ export default function Home() {
           <div className="w-full max-w-sm flex flex-col items-center justify-center my-2">
             <AudioVisualizer state={assistantState} isActive={isListening} />
             <div className="min-h-[22px] text-xs font-mono text-center text-zinc-400 mt-2">
-              {!isListening
-                ? "Tap below to begin conversation"
-                : assistantState === "listening"
-                ? "Listening... speak naturally"
-                : assistantState === "thinking"
-                ? "Thinking & running tools..."
-                : "Speaking... tap Interrupt anytime"}
+              {isConnecting ? (
+                <span className="text-amber-300 animate-pulse">{connectingStatus}</span>
+              ) : !isListening ? (
+                "Tap below to begin conversation"
+              ) : assistantState === "listening" ? (
+                "Listening... speak naturally"
+              ) : assistantState === "thinking" ? (
+                "Thinking & running tools..."
+              ) : (
+                "Speaking... tap Interrupt anytime"
+              )}
             </div>
           </div>
 
@@ -118,9 +147,24 @@ export default function Home() {
             {!isListening ? (
               <button
                 onClick={start}
-                className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-b from-white to-zinc-200 hover:from-white hover:to-zinc-100 text-zinc-950 font-semibold text-sm tracking-wide transition-all shadow-[0_2px_14px_rgba(255,255,255,0.12),inset_0_1px_0_rgba(255,255,255,0.8)] active:scale-[0.98] cursor-pointer flex items-center justify-center border border-white/60"
+                disabled={isConnecting}
+                className={`w-full py-3.5 px-6 rounded-xl font-semibold text-sm tracking-wide transition-all active:scale-[0.98] flex items-center justify-center gap-2.5 border ${
+                  isConnecting
+                    ? "bg-zinc-800 text-zinc-300 border-zinc-700 cursor-wait shadow-inner"
+                    : "bg-gradient-to-b from-white to-zinc-200 hover:from-white hover:to-zinc-100 text-zinc-950 border-white/60 shadow-[0_2px_14px_rgba(255,255,255,0.12),inset_0_1px_0_rgba(255,255,255,0.8)] cursor-pointer"
+                }`}
               >
-                <span>Start Session</span>
+                {isConnecting ? (
+                  <>
+                    <svg className="animate-spin -ml-1 mr-1.5 h-4 w-4 text-amber-400" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                    </svg>
+                    <span>{connectingStatus}</span>
+                  </>
+                ) : (
+                  <span>Start Session</span>
+                )}
               </button>
             ) : (
               <div className="w-full flex flex-col gap-2.5">

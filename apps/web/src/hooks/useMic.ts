@@ -51,6 +51,9 @@ type ServerMessage =
 
 export function useMic() {
   const [isListening, setIsListening] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [connectingStatus, setConnectingStatus] = useState("Connecting to server...");
+  const [serverStatus, setServerStatus] = useState<"checking" | "online" | "waking">("checking");
   const [assistantState, setAssistantState] = useState<AssistantState>("idle");
   const assistantStateRef = useRef<AssistantState>("idle");
   const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
@@ -130,6 +133,40 @@ export function useMic() {
 
     pickBestVoice();
     window.speechSynthesis.onvoiceschanged = pickBestVoice;
+  }, []);
+
+  // Pre-warm the backend on page load to eliminate Render free tier cold-start wait
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const serverBase = WS_URL.replace(/^ws/, "http").replace(/\/ws$/, "");
+    let isMounted = true;
+
+    const checkServer = async () => {
+      try {
+        const res = await fetch(`${serverBase}/health`, { cache: "no-store" });
+        if (res.ok && isMounted) {
+          setServerStatus("online");
+          return true;
+        }
+      } catch {
+        if (isMounted) setServerStatus("waking");
+      }
+      return false;
+    };
+
+    void checkServer().then((isUp) => {
+      if (!isUp && isMounted) {
+        const interval = setInterval(async () => {
+          const ok = await checkServer();
+          if (ok) clearInterval(interval);
+        }, 4000);
+        return () => clearInterval(interval);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const playPcm16Chunk = useCallback(async (data: ArrayBuffer | Blob) => {
@@ -387,6 +424,8 @@ export function useMic() {
   // ── Start listening ──────────────────────────────────────────────────────────
   const start = useCallback(async () => {
     setError(null);
+    setIsConnecting(true);
+    setConnectingStatus("Requesting microphone...");
 
     // ── Unlock audio APIs from the user click gesture ────────────────────────
     // Both AudioContext and speechSynthesis require a user gesture to start.
@@ -434,10 +473,16 @@ export function useMic() {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
     } catch (err) {
+      setIsConnecting(false);
       setError(err instanceof Error ? err.message : "Microphone access denied");
       return;
     }
     streamRef.current = stream;
+
+    setConnectingStatus("Connecting to voice server...");
+    const slowTimer = setTimeout(() => {
+      setConnectingStatus("Waking up cloud server (takes ~20s)...");
+    }, 3500);
 
     // 2. Fetch short-lived JWT auth token
     const serverBase = WS_URL.replace(/^ws/, "http").replace(/\/ws$/, "");
@@ -461,6 +506,9 @@ export function useMic() {
     wsRef.current = ws;
 
     ws.onopen = async () => {
+      clearTimeout(slowTimer);
+      setIsConnecting(false);
+      setServerStatus("online");
       ws.send(JSON.stringify({ type: "start", sessionId: crypto.randomUUID() }));
 
       // Reuse the capture AudioContext already created in start() (from user gesture).
@@ -530,11 +578,15 @@ export function useMic() {
     };
 
     ws.onerror = () => {
+      clearTimeout(slowTimer);
+      setIsConnecting(false);
       setError("WebSocket connection failed. Is the server running?");
       cleanup();
     };
 
     ws.onclose = () => {
+      clearTimeout(slowTimer);
+      setIsConnecting(false);
       setIsListening(false);
       setAssistantState("idle");
     };
@@ -586,6 +638,7 @@ export function useMic() {
     speechCancelledTurnRef.current = null;
     pcmMutedRef.current = false;
     pcmTurnIdRef.current = null;
+    setIsConnecting(false);
     setIsListening(false);
     setAssistantState("idle");
     assistantStateRef.current = "idle";
@@ -593,6 +646,9 @@ export function useMic() {
 
   return {
     isListening,
+    isConnecting,
+    connectingStatus,
+    serverStatus,
     assistantState,
     transcripts,
     metrics,
