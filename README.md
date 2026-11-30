@@ -1,6 +1,6 @@
 # Real-Time Voice Assistant
 
-🚀 [Live Demo](https://real-time-voice-assistant-acno.vercel.app/)
+🚀 [Live Demo](https://real-time-voice-assistant-acno.vercel.app/) · [API Docs](https://real-time-voice-assistant-ajzb.onrender.com/)
 
 > ⏱️ First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
@@ -8,7 +8,7 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 > **Sub-second performance verified:** p50 Time-to-First-Audio (TTFA) of **877ms** with 10.3% WER across multi-condition benchmarks.
 
-## Demo
+## Demo Screenshots
 
 ![Real-Time Voice Assistant Interface](docs/app-preview.png)
 *Live session showcasing real-time dialogue streaming, sub-second telemetry (TTFA & TTFT), waveform visualizer, and autonomous tool execution (`set_reminder`).*
