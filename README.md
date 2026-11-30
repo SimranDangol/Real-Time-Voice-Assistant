@@ -8,7 +8,10 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 > **Sub-second performance verified:** p50 Time-to-First-Audio (TTFA) of **877ms** with 10.3% WER across multi-condition benchmarks.
 
+## Demo
+
 ![Real-Time Voice Assistant Interface](docs/app-preview.png)
+*Live session showcasing real-time dialogue streaming, sub-second telemetry (TTFA & TTFT), waveform visualizer, and autonomous tool execution (`set_reminder`).*
 
 ---
 
