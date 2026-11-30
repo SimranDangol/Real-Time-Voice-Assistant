@@ -10,8 +10,9 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 ## Demo Screenshots
 
-![Real-Time Voice Assistant Interface](docs/app-preview.png)
-*Live session showcasing real-time dialogue streaming, sub-second telemetry (TTFA & TTFT), waveform visualizer, and autonomous tool execution (`set_reminder`).*
+![Real-Time Voice Assistant Overview](docs/app-preview-1.png)
+
+![Real-Time Voice Assistant Dialogue Stream](docs/app-preview-2.png)
 
 ---
 
