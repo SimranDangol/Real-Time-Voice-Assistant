@@ -342,13 +342,13 @@ export function useMic() {
 
       // Latency metrics
       if (msg.type === "metrics") {
-        setMetrics({
+        setMetrics((prev) => ({
           turnId: msg.turnId,
-          ttfaMs: msg.ttfaMs,
-          llmFirstTokenMs: msg.llmFirstTokenMs,
-          sentence1Ms: msg.sentence1Ms,
-          totalLlmMs: msg.totalLlmMs,
-        });
+          ttfaMs: msg.ttfaMs ?? (prev?.turnId === msg.turnId ? prev.ttfaMs : null),
+          llmFirstTokenMs: msg.llmFirstTokenMs ?? (prev?.turnId === msg.turnId ? prev.llmFirstTokenMs : null),
+          sentence1Ms: msg.sentence1Ms ?? (prev?.turnId === msg.turnId ? prev.sentence1Ms : null),
+          totalLlmMs: msg.totalLlmMs ?? (prev?.turnId === msg.turnId ? prev.totalLlmMs : null),
+        }));
       }
 
       // Server announces which turn the following binary PCM chunks belong to.

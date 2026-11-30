@@ -63,6 +63,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
   let asr: ASRHandle | null = null;
   let activeTurnId: string | null = null;
   let currentAudioTurnId: string | null = null;
+  let currentAudioTimer: TurnTimer | null = null;
   let currentTurn: { turnId: string; timer: TurnTimer; userText: string } | null = null;
   let selectedTtsProvider: "cartesia" | "elevenlabs" | null = null;
   let receivedAudioForTurn = false;
@@ -120,10 +121,27 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
       const turnId = activeTurnId ?? currentAudioTurnId;
       if (turnId) {
         receivedAudioForTurn = true;
-        currentTurn?.timer.markFirstAudio();
+        const timer = currentTurn?.turnId === turnId ? currentTurn.timer : currentAudioTimer;
+        timer?.markFirstAudio();
         if (turnId !== lastAudioTurnId) {
           lastAudioTurnId = turnId;
           send(socket, { type: "audio.turn", turnId });
+          const m = timer?.getMetrics();
+          if (m && m.ttfaMs !== null) {
+            log.info({ turnId, ttfaMs: m.ttfaMs }, "Streaming TTS TTFA measured");
+            send(socket, {
+              type: "metrics",
+              turnId,
+              ttfaMs: m.ttfaMs,
+              llmFirstTokenMs: m.llmFirstTokenMs,
+              sentence1Ms: m.sentence1Ms,
+              totalLlmMs: m.totalLlmMs,
+            });
+            const lastTurn = sessionTurns.find((t) => t.turnId === turnId);
+            if (lastTurn) {
+              lastTurn.ttfaMs = m.ttfaMs;
+            }
+          }
         }
         if (sendBinary(socket, chunk)) {
           log.info({ turnId, bytes: chunk.length }, "Sent PCM audio chunk to client");
@@ -143,6 +161,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
     onDone() {
       log.info({ currentAudioTurnId }, "TTS streaming completed for turn");
       currentAudioTurnId = null;
+      currentAudioTimer = null;
       if (state === "speaking") {
         setState("listening");
       }
@@ -187,6 +206,8 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
     ttsStream?.close();
     ttsStream = null;
     selectedTtsProvider = null;
+    currentAudioTurnId = null;
+    currentAudioTimer = null;
   };
 
   /**
@@ -256,6 +277,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
     setState("thinking");
 
     const timer = new TurnTimer(turnId);
+    currentAudioTimer = timer;
     currentTurn = { turnId, timer, userText: trimmed };
     const chunker = new SentenceChunker();
     const bufferedTts = process.env.TTS_STREAMING_MODE === "buffered";
