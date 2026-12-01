@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, type FormEvent } from "react";
 import { useMic } from "@/hooks/useMic";
 import { TranscriptView } from "@/components/TranscriptView";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
@@ -8,6 +9,7 @@ export default function Home() {
   const {
     isListening,
     isConnecting,
+    isTextSending,
     assistantState,
     transcripts,
     metrics,
@@ -15,7 +17,20 @@ export default function Home() {
     start,
     stop,
     interrupt,
+    sendText,
   } = useMic();
+  const [textInput, setTextInput] = useState("");
+
+  const isAssistantActive =
+    isListening || assistantState === "thinking" || assistantState === "speaking";
+
+  const handleTextSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = textInput.trim();
+    if (!trimmed || isTextSending) return;
+    setTextInput("");
+    void sendText(trimmed);
+  };
 
   return (
     <main className="h-screen max-h-screen bg-[#09090b] text-zinc-100 flex flex-col items-center p-3 sm:p-5 lg:p-6 font-sans overflow-hidden">
@@ -24,13 +39,13 @@ export default function Home() {
         <div className="flex items-center gap-3">
           <div
             className={`w-2.5 h-2.5 rounded-full ${
-              isListening
+              isAssistantActive
                 ? assistantState === "listening"
                   ? "bg-emerald-400 animate-ping"
                   : assistantState === "thinking"
                   ? "bg-blue-400 animate-pulse"
                   : "bg-purple-400 animate-pulse"
-                : isConnecting
+                : isConnecting || isTextSending
                 ? "bg-amber-400 animate-pulse"
                 : "bg-emerald-500"
             }`}
@@ -71,7 +86,7 @@ export default function Home() {
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-mono transition-colors active:scale-95 cursor-pointer"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-              <span>End Call</span>
+              <span>Stop Mic</span>
             </button>
           )}
         </div>
@@ -82,7 +97,7 @@ export default function Home() {
         {/* ── LEFT COLUMN: Session Controller & Start/End Buttons (5 cols) ── */}
         <section className="lg:col-span-5 flex flex-col justify-center items-center p-6 sm:p-8 rounded-2xl bg-zinc-900/40 border border-zinc-800/80 backdrop-blur-md relative text-center h-full">
           {/* Active Status Badge */}
-          {isListening && (
+          {isAssistantActive && (
             <div className="absolute top-4 right-4">
               <span
                 className={`text-[11px] font-mono px-3 py-1 rounded-full border shadow-sm ${
@@ -104,14 +119,16 @@ export default function Home() {
 
           {/* Centered Waveform Area */}
           <div className="w-full max-w-sm flex flex-col items-center justify-center my-2">
-            <AudioVisualizer state={assistantState} isActive={isListening} />
+            <AudioVisualizer state={assistantState} isActive={isAssistantActive} />
             <div className="min-h-[22px] text-xs font-mono text-center text-zinc-400 mt-2">
-              {isConnecting ? (
+              {isConnecting || isTextSending ? (
                 <span className="text-zinc-400 animate-pulse">Connecting to voice assistant...</span>
-              ) : !isListening ? (
-                "Tap below to begin conversation"
+              ) : !isAssistantActive ? (
+                transcripts.length > 0
+                  ? "Chat active — enable mic to speak too"
+                  : "Tap below to speak, or type on the right"
               ) : assistantState === "listening" ? (
-                "Listening... speak naturally"
+                "Listening... speak or type anytime"
               ) : assistantState === "thinking" ? (
                 "Thinking & running tools..."
               ) : (
@@ -122,6 +139,15 @@ export default function Home() {
 
           {/* Action Buttons */}
           <div className="w-full max-w-xs flex flex-col items-center gap-3 mt-4">
+            {assistantState === "speaking" && (
+              <button
+                onClick={interrupt}
+                className="w-full py-3 px-5 rounded-xl bg-rose-600/25 hover:bg-rose-600/35 text-rose-300 border border-rose-500/50 font-mono text-xs uppercase tracking-wider font-semibold transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 shadow-lg"
+              >
+                <span>⚡ Tap to Interrupt (Barge-In)</span>
+              </button>
+            )}
+
             {!isListening ? (
               <button
                 onClick={start}
@@ -141,28 +167,17 @@ export default function Home() {
                     <span>Connecting...</span>
                   </>
                 ) : (
-                  <span>Start Session</span>
+                  <span>{transcripts.length > 0 ? "Enable Microphone" : "Start Voice + Chat"}</span>
                 )}
               </button>
             ) : (
-              <div className="w-full flex flex-col gap-2.5">
-                {assistantState === "speaking" && (
-                  <button
-                    onClick={interrupt}
-                    className="w-full py-3 px-5 rounded-xl bg-rose-600/25 hover:bg-rose-600/35 text-rose-300 border border-rose-500/50 font-mono text-xs uppercase tracking-wider font-semibold transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 shadow-lg"
-                  >
-                    <span>⚡ Tap to Interrupt (Barge-In)</span>
-                  </button>
-                )}
-
-                <button
-                  onClick={stop}
-                  className="w-full py-3 px-5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-xs font-mono transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <span className="w-2 h-2 rounded-full bg-rose-500" />
-                  <span>End Session</span>
-                </button>
-              </div>
+              <button
+                onClick={stop}
+                className="w-full py-3 px-5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-xs font-mono transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2"
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-500" />
+                <span>Turn Off Mic</span>
+              </button>
             )}
 
             {error && (
@@ -196,8 +211,36 @@ export default function Home() {
 
           {/* Scrollable Conversation Content */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-5">
-            <TranscriptView transcripts={transcripts} />
+            <TranscriptView
+              transcripts={transcripts}
+              onPromptClick={(prompt) => {
+                if (!isTextSending) void sendText(prompt);
+              }}
+            />
           </div>
+
+          {/* Text Prompt Input (voice reply even without mic) */}
+          <form
+            onSubmit={handleTextSubmit}
+            className="flex items-center gap-2.5 px-4 py-3 border-t border-zinc-800 bg-zinc-900/70 shrink-0"
+          >
+            <input
+              type="text"
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              placeholder="Type a message to hear a spoken reply..."
+              maxLength={2000}
+              disabled={isTextSending}
+              className="flex-1 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 focus:outline-none rounded-xl px-3.5 py-2 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={!textInput.trim() || isTextSending}
+              className="px-4 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-40 disabled:cursor-not-allowed text-emerald-300 border border-emerald-500/40 text-xs font-mono font-semibold transition-colors cursor-pointer shrink-0"
+            >
+              {isTextSending ? "Sending..." : "Send"}
+            </button>
+          </form>
         </section>
       </div>
     </main>

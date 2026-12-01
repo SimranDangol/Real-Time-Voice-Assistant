@@ -33,7 +33,7 @@ export function TranscriptView({ transcripts, onPromptClick }: Props) {
           No conversation history yet
         </p>
         <p className="text-xs text-slate-400 max-w-sm mb-6">
-          Press the microphone button or try asking one of these prompts:
+          Press Start Session, type below, or click any prompt to hear a response:
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
@@ -45,9 +45,11 @@ export function TranscriptView({ transcripts, onPromptClick }: Props) {
             { tag: "CREATIVE", text: "Tell me a clever two-sentence joke" },
             { tag: "CAREER", text: "Give me 3 quick coding interview tips" },
           ].map((item) => (
-            <div
+            <button
               key={item.text}
-              className="px-3.5 py-2.5 rounded-xl bg-zinc-900/60 hover:bg-zinc-800/80 border border-zinc-800/70 hover:border-zinc-700/80 transition-all text-left flex flex-col gap-1 cursor-default"
+              type="button"
+              onClick={() => onPromptClick?.(item.text)}
+              className="px-3.5 py-2.5 rounded-xl bg-zinc-900/60 hover:bg-zinc-800/80 border border-zinc-800/70 hover:border-emerald-500/40 transition-all text-left flex flex-col gap-1 cursor-pointer active:scale-[0.99]"
             >
               <span className="text-[9px] font-mono font-bold tracking-wider text-emerald-400/80 uppercase">
                 {item.tag}
@@ -55,7 +57,7 @@ export function TranscriptView({ transcripts, onPromptClick }: Props) {
               <span className="text-xs text-zinc-300 leading-snug">
                 &ldquo;{item.text}&rdquo;
               </span>
-            </div>
+            </button>
           ))}
         </div>
       </div>

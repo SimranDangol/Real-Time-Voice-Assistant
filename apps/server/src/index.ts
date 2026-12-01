@@ -20,6 +20,9 @@ import { prometheusRegistry } from "./metrics.js";
 import { closeDatabase, connectDatabase, startRetentionCleanup } from "./db.js";
 import { captureError, flushErrorReporting, initErrorReporting } from "./sentry.js";
 import { getTimeoutMs } from "./providers/request.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createVoiceMcpServer } from "./mcp/server.js";
+import { closeMcpClients, initMcpTools } from "./mcp/client.js";
 
 const app = express();
 
@@ -45,6 +48,7 @@ app.get("/", (_req, res) => {
       health: "/health",
       metrics: "/metrics",
       websocket: "/ws",
+      mcp: "/mcp",
     },
   });
 });
@@ -70,6 +74,45 @@ app.get("/api/auth/token", (req, res) => {
   const sessionId = crypto.randomUUID();
   const tokenData = issueToken(sessionId, ip);
   res.json({ ok: true, ...tokenData, sessionId });
+});
+
+/**
+ * Stateless Streamable HTTP MCP Server endpoint.
+ * Allows external MCP clients (Claude Desktop, Cursor, ElevenAgents, etc.)
+ * to discover and invoke the Voice Assistant's tools over standard MCP.
+ */
+app.post("/mcp", async (req, res) => {
+  const mcpServer = createVoiceMcpServer();
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  });
+
+  res.on("close", () => {
+    void transport.close();
+    void mcpServer.close();
+  });
+
+  try {
+    await mcpServer.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (err) {
+    logger.error({ err }, "MCP HTTP request error");
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: "2.0",
+        error: { code: -32603, message: "Internal server error" },
+        id: null,
+      });
+    }
+  }
+});
+
+app.all("/mcp", (_req, res) => {
+  res.status(405).json({
+    jsonrpc: "2.0",
+    error: { code: -32000, message: "Method not allowed in stateless MCP mode" },
+    id: null,
+  });
 });
 
 // ── HTTP + WebSocket server ───────────────────────────────────────────────────
@@ -120,6 +163,7 @@ async function startServer(): Promise<void> {
   await connectDatabase();
   await startRetentionCleanup();
   initQueue();
+  await initMcpTools();
 
   server.listen(port, () => {
     logger.info(`Server listening on http://localhost:${port}`);
@@ -137,6 +181,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, async () => {
     logger.info(`${signal} received — shutting down`);
     wss.close();
+    await closeMcpClients();
     await closeQueue();
     await closeRedis();
     await closeDatabase();

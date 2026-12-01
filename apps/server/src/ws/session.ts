@@ -61,6 +61,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
 
   const bargeInManager = new BargeInManager();
   let asr: ASRHandle | null = null;
+  let startingAsr = false;
   let activeTurnId: string | null = null;
   let currentAudioTurnId: string | null = null;
   let currentAudioTimer: TurnTimer | null = null;
@@ -82,6 +83,11 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
   const setState = (next: SessionState) => {
     state = next;
     send(socket, { type: "state", state });
+  };
+
+  /** Return to listening when mic ASR is active, otherwise idle (e.g. text-only mode). */
+  const returnToRestState = () => {
+    setState(asr ? "listening" : "idle");
   };
 
   let ttsStream: TtsHandle | null = null;
@@ -163,7 +169,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
       currentAudioTurnId = null;
       currentAudioTimer = null;
       if (state === "speaking") {
-        setState("listening");
+        returnToRestState();
       }
     },
     onDisconnect() {
@@ -256,7 +262,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
         currentTurn = null;
       }
 
-      setState("listening");
+      returnToRestState();
     }
   };
 
@@ -413,14 +419,14 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
           // If browser TTS or no stream, return to listening immediately.
           if (!ttsStream) {
             currentAudioTurnId = null;
-            setState("listening");
+            returnToRestState();
           } else {
-            // Safety timeout: if TTS provider onDone() is delayed or lost, return to listening
+            // Safety timeout: if TTS provider onDone() is delayed or lost, return to rest state
             setTimeout(() => {
               if (currentAudioTurnId === turnId) {
                 currentAudioTurnId = null;
                 if (state === "speaking") {
-                  setState("listening");
+                  returnToRestState();
                 }
               }
             }, 8000);
@@ -446,7 +452,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
             send(socket, { type: "error", code: "llm_error", retryable: true });
           }
           activeTurnId = null;
-          setState("listening");
+          returnToRestState();
         },
       });
     } catch (err) {
@@ -456,7 +462,7 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
         send(socket, { type: "error", code: "llm_unavailable", retryable: true });
       }
       activeTurnId = null;
-      setState("listening");
+      returnToRestState();
     }
   };
 
@@ -505,63 +511,71 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
     }
 
     if (msg.type === "start") {
-      if (state !== "idle") return;
+      if (asr || startingAsr) return;
+      startingAsr = true;
+      if (state === "speaking" || state === "thinking") {
+        triggerBargeIn();
+      }
 
       // Rate limit session start (max 20 sessions per minute per IP)
-      void checkRateLimit(`session_start:${ip}`, 20, 60).then(({ allowed }) => {
-        if (!allowed) {
-          log.warn({ ip }, "Session start rejected: rate limit exceeded");
-          send(socket, {
-            type: "error",
-            code: "rate_limit_exceeded",
-            retryable: true,
-            message: "Too many sessions from this IP. Please wait a minute.",
-          });
-          socket.close(1008, "Rate limit exceeded");
-          return;
-        }
+      void checkRateLimit(`session_start:${ip}`, 20, 60)
+        .then(({ allowed }) => {
+          if (!allowed) {
+            log.warn({ ip }, "Session start rejected: rate limit exceeded");
+            send(socket, {
+              type: "error",
+              code: "rate_limit_exceeded",
+              retryable: true,
+              message: "Too many sessions from this IP. Please wait a minute.",
+            });
+            socket.close(1008, "Rate limit exceeded");
+            return;
+          }
 
-        const apiKey = process.env.DEEPGRAM_API_KEY;
-        if (!apiKey) {
-          log.error("DEEPGRAM_API_KEY is not set");
-          send(socket, { type: "error", code: "asr_misconfigured", retryable: false });
-          return;
-        }
+          const apiKey = process.env.DEEPGRAM_API_KEY;
+          if (!apiKey) {
+            log.error("DEEPGRAM_API_KEY is not set");
+            send(socket, { type: "error", code: "asr_misconfigured", retryable: false });
+            return;
+          }
 
-        setState("listening");
-        log.info("Listening started");
+          setState("listening");
+          log.info("Listening started");
 
-        asr = createDeepgramASR(
-          apiKey,
-          {
-            onPartial(text) {
-              // Real-time barge-in: only interrupt when the assistant is actively
-              // speaking aloud to the user and new user speech is detected.
-              // Do NOT interrupt during "thinking" as trailing query frames arrive then.
-              if (state === "speaking" && text.trim().length >= 4) {
-                log.info({ partialText: text }, "Barge-in triggered by user interruption");
-                triggerBargeIn();
-              }
-              send(socket, { type: "transcript.partial", text });
+          asr = createDeepgramASR(
+            apiKey,
+            {
+              onPartial(text) {
+                // Real-time barge-in: only interrupt when the assistant is actively
+                // speaking aloud to the user and new user speech is detected.
+                // Do NOT interrupt during "thinking" as trailing query frames arrive then.
+                if (state === "speaking" && text.trim().length >= 4) {
+                  log.info({ partialText: text }, "Barge-in triggered by user interruption");
+                  triggerBargeIn();
+                }
+                send(socket, { type: "transcript.partial", text });
+              },
+              onFinal(text) {
+                send(socket, { type: "transcript.final", text });
+                log.info("Final transcript received");
+                void handleFinalTranscript(text);
+              },
+              onError(err) {
+                log.error({ errorName: err.name }, "ASR error");
+                captureError(err, { component: "asr" });
+                send(socket, { type: "error", code: "asr_error", retryable: true });
+              },
+              onClose() {
+                asr = null;
+                setState("idle");
+              },
             },
-            onFinal(text) {
-              send(socket, { type: "transcript.final", text });
-              log.info("Final transcript received");
-              void handleFinalTranscript(text);
-            },
-            onError(err) {
-              log.error({ errorName: err.name }, "ASR error");
-              captureError(err, { component: "asr" });
-              send(socket, { type: "error", code: "asr_error", retryable: true });
-            },
-            onClose() {
-              setState("idle");
-              asr = null;
-            },
-          },
-          log
-        );
-      });
+            log
+          );
+        })
+        .finally(() => {
+          startingAsr = false;
+        });
     }
 
     if (msg.type === "stop") {
@@ -575,6 +589,24 @@ export function handleSession(socket: WebSocket, sessionId: string, ip: string):
       asr = null;
       setState("idle");
       currentTurn = null;
+    }
+
+    if (msg.type === "user.text") {
+      void checkRateLimit(`user_text:${ip}`, 30, 60).then(({ allowed }) => {
+        if (!allowed) {
+          log.warn({ ip }, "Text turn rejected: rate limit exceeded");
+          send(socket, {
+            type: "error",
+            code: "rate_limit_exceeded",
+            retryable: true,
+            message: "Too many messages from this IP. Please wait a minute.",
+          });
+          return;
+        }
+        send(socket, { type: "transcript.final", text: msg.text });
+        log.info("Text input received");
+        void handleFinalTranscript(msg.text);
+      });
     }
   });
 

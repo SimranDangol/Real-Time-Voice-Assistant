@@ -22,10 +22,16 @@ export const PingMessageSchema = z.object({
   type: z.literal("ping"),
 });
 
+export const TextMessageSchema = z.object({
+  type: z.literal("user.text"),
+  text: z.string().trim().min(1).max(2000),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   StartMessageSchema,
   StopMessageSchema,
   PingMessageSchema,
+  TextMessageSchema,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;

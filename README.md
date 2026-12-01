@@ -256,7 +256,12 @@ The evaluation pipeline measures empirical latency percentiles from structured s
 
 ---
 
-## Voice Tools
+## Voice Tools & MCP (Model Context Protocol)
+
+Tools are exposed through a standard **MCP Server** (`@modelcontextprotocol/sdk`) and dynamically discovered by the LLM agent's **MCP Client** via `listTools` / `callTool`:
+- **In-process transport (`InMemoryTransport`):** Zero network latency overhead for built-in voice tools.
+- **External MCP servers (`MCP_SERVER_URLS`):** Optional Streamable HTTP MCP servers can be connected dynamically at startup.
+- **Public MCP endpoint (`POST /mcp`):** Stateless Streamable HTTP MCP server allowing external MCP clients (Claude Desktop, Cursor, ElevenAgents) to discover and call the assistant's tools.
 
 | Tool | Example phrase | Cached |
 |---|---|---|
@@ -319,6 +324,9 @@ Real-Time-Voice-Assistant/
 │       │   ├── pipeline/
 │       │   │   ├── chunker.ts    Sentence boundary detection for early TTS
 │       │   │   └── bargein.ts    Turn manager, AbortController, history trim
+│       │   ├── mcp/
+│       │   │   ├── server.ts     MCP Server exposing voice tools (McpServer)
+│       │   │   └── client.ts     MCP Client hub (InMemory + Streamable HTTP)
 │       │   └── tools/
 │       │       └── index.ts      get_weather, get_current_time, set_reminder
 │       ├── prisma/schema.prisma  Users, sessions, transcripts, turn metrics
@@ -470,7 +478,7 @@ A complete end-to-end test covers four layers: unit tests, integration smoke tes
 pnpm --dir apps/server test
 ```
 
-Expected output — **15 passing, 0 failing** across 7 suites:
+Expected output — **18 passing, 0 failing** across 9 suites:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -481,6 +489,8 @@ Expected output — **15 passing, 0 failing** across 7 suites:
 | Week 3: Rate Limiting & Cache | 2 | Sliding-window rate limit, TTL cache entries |
 | Week 3: Prometheus Observability Metrics | 1 | Turn latency histogram |
 | WebSocket Backpressure | 1 | Frame drop at high-water mark |
+| WebSocket Text Input Protocol | 1 | `user.text` parsing, trim, and empty validation |
+| MCP Tool Server & Client | 2 | Dynamic `listTools` discovery and `callTool` execution |
 
 ### 2 — Integration Smoke Test (servers must be running)
 

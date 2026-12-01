@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@deepgram/sdk": "^3.11.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.19.3",
     "@sentry/node": "^11.12.0",
     "bullmq": "^6.7.6",

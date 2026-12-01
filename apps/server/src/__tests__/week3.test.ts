@@ -6,6 +6,8 @@ import { executeTool } from "../tools/index.js";
 import { checkRateLimit, setCachedToolResult, getCachedToolResult, closeRedis } from "../redis.js";
 import { prometheusRegistry, TurnTimer } from "../metrics.js";
 import { shouldDropBinaryFrame, MAX_WS_BUFFERED_BYTES } from "../ws/backpressure.js";
+import { parseClientMessage } from "../ws/protocol.js";
+import { callMcpTool, closeMcpClients, getMcpTools } from "../mcp/client.js";
 
 describe("Week 3: Barge-in & Turn Management", () => {
   it("creates turns and generates unique turn IDs", () => {
@@ -141,5 +143,40 @@ describe("WebSocket Backpressure", () => {
     assert.equal(shouldDropBinaryFrame(0), false);
     assert.equal(shouldDropBinaryFrame(MAX_WS_BUFFERED_BYTES), false);
     assert.equal(shouldDropBinaryFrame(MAX_WS_BUFFERED_BYTES + 1), true);
+  });
+});
+
+describe("WebSocket Text Input Protocol", () => {
+  it("parses and trims user.text messages and rejects empty text", () => {
+    const valid = parseClientMessage(JSON.stringify({ type: "user.text", text: "  Hello there  " }));
+    assert.equal(valid.success, true);
+    if (valid.success && valid.data.type === "user.text") {
+      assert.equal(valid.data.text, "Hello there");
+    }
+
+    const empty = parseClientMessage(JSON.stringify({ type: "user.text", text: "   " }));
+    assert.equal(empty.success, false);
+  });
+});
+
+describe("MCP Tool Server & Client", () => {
+  it("discovers voice tools dynamically via MCP listTools", async () => {
+    const tools = await getMcpTools();
+    const names = tools.map((t) => t.function.name);
+    assert.ok(names.includes("get_weather"));
+    assert.ok(names.includes("get_current_time"));
+    assert.ok(names.includes("set_reminder"));
+  });
+
+  it("executes tools through MCP callTool", async () => {
+    const reminder = await callMcpTool("set_reminder", { task: "submit application", time: "tomorrow" });
+    assert.equal(reminder, "I have set a reminder to submit application for tomorrow.");
+
+    const time = await callMcpTool("get_current_time", { location: "London" });
+    assert.match(time, /current time in London is/i);
+  });
+
+  after(async () => {
+    await closeMcpClients();
   });
 });

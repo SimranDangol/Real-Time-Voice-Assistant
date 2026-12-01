@@ -1,5 +1,5 @@
 import type { Logger } from "pino";
-import { TOOLS, executeTool } from "../tools/index.js";
+import { getMcpTools, callMcpTool } from "../mcp/client.js";
 import { fetchWithRetry, getTimeoutMs } from "./request.js";
 
 export interface ChatMessage {
@@ -70,6 +70,8 @@ export async function streamAssistantReply({
   }
 
   // Helper to run a streaming chat completion request
+  const tools = await getMcpTools();
+
   async function runStream(msgs: ChatMessage[]): Promise<{
     hasToolCalls: boolean;
     toolCalls: Array<{ id: string; name: string; arguments: string }>;
@@ -86,7 +88,7 @@ export async function streamAssistantReply({
         model,
         temperature: 0.7,
         stream: true,
-        tools: TOOLS,
+        tools,
         tool_choice: "auto",
         messages: msgs,
       }),
@@ -220,7 +222,7 @@ export async function streamAssistantReply({
           parsedArgs = {};
         }
 
-        const toolResult = await executeTool(tc.name, parsedArgs);
+        const toolResult = await callMcpTool(tc.name, parsedArgs, { signal });
         onToolCall?.(tc.name, parsedArgs, toolResult);
 
         messages.push({

@@ -52,6 +52,7 @@ type ServerMessage =
 export function useMic() {
   const [isListening, setIsListening] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isTextSending, setIsTextSending] = useState(false);
   const [assistantState, setAssistantState] = useState<AssistantState>("idle");
   const assistantStateRef = useRef<AssistantState>("idle");
   const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
@@ -62,6 +63,7 @@ export function useMic() {
   headphonesModeRef.current = headphonesMode;
 
   const wsRef = useRef<WebSocket | null>(null);
+  const connectPromiseRef = useRef<Promise<WebSocket> | null>(null);
   // captureCtx: 16kHz context used only for mic capture worklet
   const captureCtxRef = useRef<AudioContext | null>(null);
   // playbackCtx: native-rate context used for PCM audio playback
@@ -385,24 +387,12 @@ export function useMic() {
     [queueSentence, stopAllPcm]
   );
 
-  // ── Start listening ──────────────────────────────────────────────────────────
-  const start = useCallback(async () => {
-    setError(null);
-    setIsConnecting(true);
-
-    // ── Unlock audio APIs from the user click gesture ────────────────────────
-    // Both AudioContext and speechSynthesis require a user gesture to start.
-    // We must initialize them here, inside the click handler.
+  /**
+   * Unlock playback AudioContext and SpeechSynthesis inside a user gesture so
+   * Chrome/Safari allow TTS audio playback for both voice and text-prompt turns.
+   */
+  const unlockPlaybackAudio = useCallback(async () => {
     try {
-      // Capture context (16kHz, for mic worklet)
-      let capCtx = captureCtxRef.current;
-      if (!capCtx || capCtx.state === "closed") {
-        capCtx = new AudioContext({ sampleRate: 16000 });
-        captureCtxRef.current = capCtx;
-      }
-      if (capCtx.state === "suspended") await capCtx.resume();
-
-      // Playback context (native rate, for AI voice output)
       let playCtx = playbackCtxRef.current;
       if (!playCtx || playCtx.state === "closed") {
         playCtx = new AudioContext(); // browser default: 44100 or 48000 Hz
@@ -411,22 +401,142 @@ export function useMic() {
       if (playCtx.state === "suspended") await playCtx.resume();
 
       // Play a 1-sample silent buffer to fully unlock Chrome's audio gate.
-      // Without this, Chrome may keep the context "allowed-but-suspended".
       const silentBuf = playCtx.createBuffer(1, 1, playCtx.sampleRate);
       const silentSrc = playCtx.createBufferSource();
       silentSrc.buffer = silentBuf;
       silentSrc.connect(playCtx.destination);
       silentSrc.start();
       console.log("[Audio] Playback context unlocked, state:", playCtx.state, "rate:", playCtx.sampleRate);
-    } catch (e) { console.warn("[Audio] Unlock error:", e); }
+    } catch (e) {
+      console.warn("[Audio] Unlock error:", e);
+    }
 
-    // Unlock browser SpeechSynthesis with a silent utterance on click
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         const unlock = new SpeechSynthesisUtterance(" ");
         unlock.volume = 0;
         window.speechSynthesis.speak(unlock);
       } catch {}
+    }
+  }, []);
+
+  /**
+   * Reuse an open WebSocket or open a new authenticated session socket.
+   * Shared between microphone sessions and text-prompt turns.
+   */
+  const ensureSocket = useCallback(async (): Promise<WebSocket> => {
+    const existing = wsRef.current;
+    if (existing && existing.readyState === WebSocket.OPEN) {
+      return existing;
+    }
+    if (connectPromiseRef.current) {
+      return connectPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      const serverBase = WS_URL.replace(/^ws/, "http").replace(/\/ws$/, "");
+      let tokenParam = "";
+      try {
+        const res = await fetch(`${serverBase}/api/auth/token`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.token) {
+            tokenParam = `?token=${encodeURIComponent(data.token)}`;
+          }
+        }
+      } catch {
+        // Dev mode fallback
+      }
+
+      const ws = new WebSocket(`${WS_URL}${tokenParam}`);
+      // Use ArrayBuffer directly — avoids Blob-to-ArrayBuffer conversion issues in Chrome
+      ws.binaryType = "arraybuffer";
+      wsRef.current = ws;
+
+      ws.onmessage = (e: MessageEvent) => {
+        if (typeof e.data === "string") {
+          handleMessage(e.data);
+        } else if (e.data instanceof ArrayBuffer || e.data instanceof Blob) {
+          // Drop chunks muted by barge-in; they belong to the interrupted turn
+          // until the server announces a new one via audio.turn.
+          if (pcmMutedRef.current) {
+            console.log("[Audio] chunk DROPPED (muted)");
+            return;
+          }
+          const size = e.data instanceof ArrayBuffer ? e.data.byteLength : (e.data as Blob).size;
+          console.log("[Audio] PCM chunk received, bytes:", size, "| ctx state:", playbackCtxRef.current?.state ?? "null");
+          if (isPlayingRef.current || speechQueueRef.current.length > 0) {
+            speechQueueRef.current = [];
+            isPlayingRef.current = false;
+            window.speechSynthesis.cancel();
+          }
+          void playPcm16Chunk(e.data);
+        }
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const onOpen = () => {
+          settled = true;
+          resolve();
+        };
+        const onErr = () => {
+          if (!settled) {
+            settled = true;
+            reject(new Error("WebSocket connection failed. Is the server running?"));
+          } else {
+            setIsConnecting(false);
+            setError("WebSocket connection failed. Is the server running?");
+            cleanup();
+          }
+        };
+        const onClose = () => {
+          connectPromiseRef.current = null;
+          if (!settled) {
+            settled = true;
+            reject(new Error("WebSocket closed before connecting."));
+            return;
+          }
+          setIsConnecting(false);
+          setIsListening(false);
+          setAssistantState("idle");
+        };
+        ws.addEventListener("open", onOpen, { once: true });
+        ws.addEventListener("error", onErr);
+        ws.addEventListener("close", onClose);
+      });
+
+      return ws;
+    })();
+
+    connectPromiseRef.current = promise;
+    try {
+      return await promise;
+    } catch (err) {
+      connectPromiseRef.current = null;
+      if (wsRef.current?.readyState !== WebSocket.OPEN) {
+        wsRef.current = null;
+      }
+      throw err;
+    }
+  }, [handleMessage, playPcm16Chunk]);
+
+  // ── Start listening ──────────────────────────────────────────────────────────
+  const start = useCallback(async () => {
+    setError(null);
+    setIsConnecting(true);
+
+    // Unlock audio APIs from the user click gesture
+    void unlockPlaybackAudio();
+    try {
+      let capCtx = captureCtxRef.current;
+      if (!capCtx || capCtx.state === "closed") {
+        capCtx = new AudioContext({ sampleRate: 16000 });
+        captureCtxRef.current = capCtx;
+      }
+      if (capCtx.state === "suspended") await capCtx.resume();
+    } catch (e) {
+      console.warn("[Audio] Capture context error:", e);
     }
 
     // 1. Request microphone access
@@ -442,32 +552,13 @@ export function useMic() {
     }
     streamRef.current = stream;
 
-    // 2. Fetch short-lived JWT auth token
-    const serverBase = WS_URL.replace(/^ws/, "http").replace(/\/ws$/, "");
-    let tokenParam = "";
+    // 2. Connect or reuse WebSocket and attach mic audio worklet
     try {
-      const res = await fetch(`${serverBase}/api/auth/token`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.token) {
-          tokenParam = `?token=${encodeURIComponent(data.token)}`;
-        }
-      }
-    } catch {
-      // Dev mode fallback
-    }
-
-    // 3. Open WebSocket with token
-    const ws = new WebSocket(`${WS_URL}${tokenParam}`);
-    // Use ArrayBuffer directly — avoids Blob-to-ArrayBuffer conversion issues in Chrome
-    ws.binaryType = "arraybuffer";
-    wsRef.current = ws;
-
-    ws.onopen = async () => {
+      const ws = await ensureSocket();
       setIsConnecting(false);
+      pcmMutedRef.current = false;
       ws.send(JSON.stringify({ type: "start", sessionId: crypto.randomUUID() }));
 
-      // Reuse the capture AudioContext already created in start() (from user gesture).
       let ctx = captureCtxRef.current;
       if (!ctx || ctx.state === "closed") {
         ctx = new AudioContext({ sampleRate: 16000 });
@@ -510,47 +601,65 @@ export function useMic() {
 
       source.connect(worklet);
       setIsListening(true);
-    };
-
-    ws.onmessage = (e: MessageEvent) => {
-      if (typeof e.data === "string") {
-        handleMessage(e.data);
-      } else if (e.data instanceof ArrayBuffer || e.data instanceof Blob) {
-        // Drop chunks muted by barge-in; they belong to the interrupted turn
-        // until the server announces a new one via audio.turn.
-        if (pcmMutedRef.current) {
-          console.log("[Audio] chunk DROPPED (muted)");
-          return;
-        }
-        const size = e.data instanceof ArrayBuffer ? e.data.byteLength : (e.data as Blob).size;
-        console.log("[Audio] PCM chunk received, bytes:", size, "| ctx state:", playbackCtxRef.current?.state ?? "null");
-        if (isPlayingRef.current || speechQueueRef.current.length > 0) {
-          speechQueueRef.current = [];
-          isPlayingRef.current = false;
-          window.speechSynthesis.cancel();
-        }
-        void playPcm16Chunk(e.data);
-      }
-    };
-
-    ws.onerror = () => {
+    } catch (err) {
       setIsConnecting(false);
-      setError("WebSocket connection failed. Is the server running?");
+      setError(err instanceof Error ? err.message : "WebSocket connection failed. Is the server running?");
       cleanup();
-    };
+    }
+  }, [ensureSocket, unlockPlaybackAudio]);
 
-    ws.onclose = () => {
-      setIsConnecting(false);
-      setIsListening(false);
-      setAssistantState("idle");
-    };
-  }, [handleMessage, playPcm16Chunk]);
+  // ── Send text prompt (works with or without an active mic session) ──────────
+  const sendText = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text) return;
 
-  // ── Stop listening ───────────────────────────────────────────────────────────
+      setError(null);
+      void unlockPlaybackAudio();
+      pcmMutedRef.current = false;
+      setIsTextSending(true);
+
+      try {
+        const ws = await ensureSocket();
+        ws.send(JSON.stringify({ type: "user.text", text }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to send message");
+      } finally {
+        setIsTextSending(false);
+      }
+    },
+    [ensureSocket, unlockPlaybackAudio]
+  );
+
+  /** Stop mic capture and cancel any active speech/PCM playback. */
+  const stopMicAndAudio = useCallback(() => {
+    workletRef.current?.disconnect();
+    workletRef.current = null;
+    captureCtxRef.current?.close();
+    captureCtxRef.current = null;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    speechQueueRef.current = [];
+    isPlayingRef.current = false;
+    nextPlayTimeRef.current = 0;
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    stopAllPcm();
+    speechCancelledTurnRef.current = null;
+    setIsConnecting(false);
+    setIsListening(false);
+  }, [stopAllPcm]);
+
+  // ── Turn off microphone (keeps WebSocket + text chat alive) ──────────────────
   const stop = useCallback(() => {
-    wsRef.current?.send(JSON.stringify({ type: "stop" }));
-    cleanup();
-  }, []);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "stop" }));
+    }
+    stopMicAndAudio();
+    setAssistantState("idle");
+    assistantStateRef.current = "idle";
+  }, [stopMicAndAudio]);
 
   const interrupt = useCallback(() => {
     speechQueueRef.current = [];
@@ -563,44 +672,43 @@ export function useMic() {
     pcmMutedRef.current = true;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "stop" }));
-      setTimeout(() => {
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: "start", sessionId: crypto.randomUUID() }));
-        }
-      }, 150);
+      if (streamRef.current) {
+        setTimeout(() => {
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "start", sessionId: crypto.randomUUID() }));
+          }
+        }, 150);
+      }
     }
   }, [stopAllPcm]);
 
   function cleanup() {
+    connectPromiseRef.current = null;
     wsRef.current?.close();
     wsRef.current = null;
-    workletRef.current?.disconnect();
-    workletRef.current = null;
-    captureCtxRef.current?.close();
-    captureCtxRef.current = null;
     playbackCtxRef.current?.close();
     playbackCtxRef.current = null;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
     userPartialIdRef.current = null;
     assistantPartialIdRef.current = null;
-    speechQueueRef.current = [];
-    isPlayingRef.current = false;
-    nextPlayTimeRef.current = 0;
-    window.speechSynthesis.cancel();
-    stopAllPcm();
-    speechCancelledTurnRef.current = null;
+    stopMicAndAudio();
     pcmMutedRef.current = false;
     pcmTurnIdRef.current = null;
-    setIsConnecting(false);
-    setIsListening(false);
+    setIsTextSending(false);
     setAssistantState("idle");
     assistantStateRef.current = "idle";
   }
 
+  useEffect(() => {
+    return () => {
+      cleanup();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return {
     isListening,
     isConnecting,
+    isTextSending,
     assistantState,
     transcripts,
     metrics,
@@ -608,6 +716,7 @@ export function useMic() {
     start,
     stop,
     interrupt,
+    sendText,
     headphonesMode,
     setHeadphonesMode,
   };
