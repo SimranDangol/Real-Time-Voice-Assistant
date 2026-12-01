@@ -546,7 +546,7 @@ curl http://localhost:8080/metrics | grep turn_latency
 | **Sentence-1 TTS p50** | ≤ 400 ms | > 700 ms | **356 ms** | ✅ Pass |
 | **Word Error Rate (WER)** | ≤ 12 % | > 20 % | **10.3 %** (35 clips, 331 words) | ✅ Pass |
 | **Barge-in latency** | ≤ 300 ms (audio stops) | > 500 ms | < 200 ms (AbortController) | ✅ Pass |
-| **Unit test pass rate** | 100 % (14/14) | Any failure | **14/14** | ✅ Pass |
+| **Unit test pass rate** | 100 % (15/15) | Any failure | **15/15** | ✅ Pass |
 | **Redis rate-limit** | Enforces 10 req/10 s window | No enforcement | Enforced (sliding window) | ✅ Pass |
 | **JWT auth** | Rejects tampered tokens | Accepts any token | Rejects invalid tokens | ✅ Pass |
 | **Offline resilience** | Weather tool falls back gracefully | Crash / exception | Falls back to cached `21°C light winds` | ✅ Pass |
