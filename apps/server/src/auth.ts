@@ -106,9 +106,10 @@ export function readUserSession(req: Request): UserSessionPayload | null {
 
 export function setUserSessionCookie(res: Response, token: string): void {
   const secure = getConfig().nodeEnv === "production";
+  const sameSite: "none" | "lax" = secure ? "none" : "lax";
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite,
     secure,
     path: "/",
     maxAge: USER_SESSION_EXPIRY_SECONDS * 1000,
@@ -117,9 +118,10 @@ export function setUserSessionCookie(res: Response, token: string): void {
 
 export function clearUserSessionCookie(res: Response): void {
   const secure = getConfig().nodeEnv === "production";
+  const sameSite: "none" | "lax" = secure ? "none" : "lax";
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite,
     secure,
     path: "/",
   });
