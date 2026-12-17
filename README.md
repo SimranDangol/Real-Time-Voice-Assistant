@@ -1,8 +1,8 @@
 # Real-Time Voice Assistant
 
-🚀 [Live Demo](https://real-time-voice-assistant-acno.vercel.app/)
+[Live Demo](https://real-time-voice-assistant-acno.vercel.app/)
 
-> ⏱️ First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
+> First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
 A browser-based voice assistant targeting **sub-second time-to-first-audio** with real-time streaming transcription, LLM reasoning with function calling, barge-in cancellation, and streaming TTS.
 
@@ -10,7 +10,17 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 ## Demo Screenshots
 
-![Real-Time Voice Assistant](docs/app-preview-1.png)
+| Login (per-user) | Voice Assistant (signed in) |
+|---|---|
+| ![Login](docs/screenshots/01-login.png) | ![Home](docs/screenshots/02-home.png) |
+
+| Conversation Dashboard | Session Detail (resume / export / metrics) |
+|---|---|
+| ![Dashboard](docs/screenshots/03-dashboard.png) | ![Session detail](docs/screenshots/04-dashboard-detail.png) |
+
+| E2E Test Results & Measured Metrics |
+|---|
+| ![Test results and metrics](docs/screenshots/05-test-results-metrics.png) |
 
 ---
 
@@ -109,17 +119,21 @@ sequenceDiagram
 
 ```mermaid
 erDiagram
-    User ||--o{ Session : "initiates"
+    User ||--o{ Session : "owns"
+    User ||--o{ Reminder : "owns"
     Session ||--o{ Transcript : "records"
     Session ||--o{ TurnMetric : "generates"
 
     User {
         string id PK
-        string email
+        string email UK
+        string name
+        string passwordHash
         datetime createdAt
     }
     Session {
         string id PK
+        string userId FK
         string ip
         datetime startedAt
         datetime endedAt
@@ -137,6 +151,14 @@ erDiagram
         int ttfaMs
         int llmFirstTokenMs
         int sentence1Ms
+    }
+    Reminder {
+        string id PK
+        string userId FK
+        string task
+        string dueText
+        boolean completed
+        datetime createdAt
     }
 ```
 
@@ -266,8 +288,9 @@ Tools are exposed through a standard **MCP Server** (`@modelcontextprotocol/sdk`
 | Tool | Example phrase | Cached |
 |---|---|---|
 | `get_weather` | "What's the weather in Pokhara?" | Redis 120 s TTL |
-| `get_current_time` | "What time is it in London?" | No |
-| `set_reminder` | "Remind me to buy groceries at 6 PM" | No |
+| `get_current_time` | "What time is it in Tokyo?" | Geocoding TZ 24 h TTL |
+| `set_reminder` | "Remind me to buy groceries at 6 PM" | Persisted in Postgres / memory |
+| `list_reminders` | "What reminders do I have?" | Persisted in Postgres / memory |
 
 ---
 
@@ -304,6 +327,9 @@ Real-Time-Voice-Assistant/
 ├── apps/
 │   ├── web/                      Next.js client
 │   │   ├── src/app/page.tsx      UI with state machine indicators
+│   │   ├── src/app/dashboard/    Conversation dashboard: search/pagination, session
+│   │   │                           detail, TTFA chart, export/delete, resume chat
+│   │   ├── src/lib/env.ts        Required NEXT_PUBLIC_WS_URL (no default fallback)
 │   │   ├── src/components/       TranscriptView (tool bubbles, barge-in marks)
 │   │   └── src/hooks/useMic.ts   AudioWorklet, WebSocket, PCM playback
 │   └── server/
@@ -353,22 +379,23 @@ pnpm install
 
 # 2. Configure environment
 cp .env.example .env
-# Edit .env — required keys:
+# Fill in EVERY required value in .env — the server validates config at
+# startup and fails fast listing anything missing. There are no defaults
+# in code. Highlights:
 #   DEEPGRAM_API_KEY    — deepgram.com (free $200 credit, no card)
-#   GROQ_API_KEY        — console.groq.com (free tier, fast TTFT)
-#   REDIS_URL           — redis://localhost:6379 (provided by Docker)
-# Optional:
-#   CARTESIA_API_KEY    — cartesia.ai (streaming TTS)
-#   ELEVENLABS_API_KEY  — elevenlabs.io (streaming TTS)
-#   TTS_PROVIDER        — "browser" (default), "cartesia", or "elevenlabs"
-#   DATABASE_URL        — Postgres (required for production persistence)
-#   SENTRY_DSN          — optional error reporting
+#   LLM_PROVIDER + its trio (GROQ_* or OPENAI_*)
+#   TTS_PROVIDER + its trio (CARTESIA_* or ELEVENLABS_*), or "browser"
+#   JWT_SECRET          — openssl rand -hex 32 (minimum 32 characters)
+#   DATABASE_URL / REDIS_URL / NEXT_PUBLIC_WS_URL
+# Optional (blank = disabled): SENTRY_DSN, MCP_SERVER_URLS
 
 # 3. Start infrastructure
 docker compose up -d redis db
 
-# 4. Apply database migrations
+# 4. Apply database migrations (uses the pinned Prisma 6 from this workspace)
 pnpm --dir apps/server db:deploy
+# If you run Prisma manually, use the workspace binary (not `npx prisma@latest`):
+#   pnpm --dir apps/server exec prisma migrate deploy --schema prisma/schema.prisma
 
 # 5. Run unit tests
 pnpm --dir apps/server test
@@ -379,7 +406,7 @@ pnpm --dir apps/server dev
 # 7. Start frontend (new terminal)
 pnpm --dir apps/web dev
 
-# 8. Open http://localhost:3000 in Chrome/Edge
+# 8. Open http://localhost:3000, create an account (/login), then use the mic
 ```
 
 ### One-command production start
@@ -390,31 +417,43 @@ docker compose up          # builds API image, applies migrations, starts redis 
 
 ### Environment Variables
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `DEEPGRAM_API_KEY` | ✅ | — | Deepgram streaming ASR |
-| `GROQ_API_KEY` | ✅* | — | LLM (*or* `OPENAI_API_KEY`) |
-| `OPENAI_API_KEY` | ✅* | — | LLM (*or* `GROQ_API_KEY`) |
-| `CARTESIA_API_KEY` | ⬜ | — | Streaming TTS (Cartesia) |
-| `ELEVENLABS_API_KEY` | ⬜ | — | Streaming TTS (ElevenLabs) |
-| `TTS_PROVIDER` | ⬜ | `browser` | `browser` / `cartesia` / `elevenlabs` |
-| `REDIS_URL` | ⬜ | `redis://localhost:6379` | Redis connection |
-| `DATABASE_URL` | ⬜ | — | Postgres (Prisma) |
-| `POSTGRES_PASSWORD` | ⬜ | Compose dev default | Postgres password; set a strong secret for deployment |
-| `DATA_RETENTION_DAYS` | ⬜ | `30` | Days to retain completed sessions, transcripts, and turn metrics (1–3650) |
-| `SENTRY_DSN` | ⬜ | — | Optional Sentry error reporting; request data is scrubbed |
-| `ASR_CONNECT_TIMEOUT_MS` | ⬜ | `10000` | Deepgram WebSocket connection timeout |
-| `LLM_REQUEST_TIMEOUT_MS` | ⬜ | `30000` | LLM request timeout |
-| `TOOL_REQUEST_TIMEOUT_MS` | ⬜ | `10000` | External tool request timeout |
-| `TTS_CONNECT_TIMEOUT_MS` | ⬜ | `10000` | TTS WebSocket connection timeout |
-| `TTS_RESPONSE_TIMEOUT_MS` | ⬜ | `15000` | TTS response timeout |
-| `TTS_STREAMING_MODE` | ⬜ | `sentence` | `sentence` for streaming; `buffered` for latency baseline runs |
-| `JWT_SECRET` | ⬜ | auto-generated | WebSocket auth token signing |
-| `REQUIRE_AUTH` | ⬜ | `false` | Reject WS connections without a JWT |
-| `PORT` | ⬜ | `8080` | Server listen port |
-| `LOG_FILE_PATH` | ⬜ | `apps/server/server.log` | Structured JSON log destination for latency reports |
+Configuration is centralized in `apps/server/src/config.ts` (Zod-validated, fail-fast at startup) and `apps/web/src/lib/env.ts`. **There are no default values in code** — every variable below must be set explicitly in `.env` (see `.env.example` for concrete examples), except the two marked optional. Provider groups are conditional: the selected provider's full trio (API key + base URL/model or voice/model IDs) must all be set.
 
-In production, `DATABASE_URL` is required. Completed sessions, transcripts, and turn metrics are persisted after disconnect; retention cleanup runs at startup and daily, with a 30-day default controlled by `DATA_RETENTION_DAYS`. The API container applies Prisma migrations before starting. Application logs omit transcript text and tool arguments. Sentry is optional and its request data is scrubbed.
+| Variable | Required | Description |
+|---|---|---|
+| `NODE_ENV` | ✅ | `development` / `test` / `production` |
+| `PORT` | ✅ | Server listen port (1–65535) |
+| `HOST` | ✅ | Bind address, e.g. `0.0.0.0` |
+| `LOG_LEVEL` | ✅ | `fatal`/`error`/`warn`/`info`/`debug`/`trace` |
+| `LOG_FILE_PATH` | ✅ | Structured JSON log destination for latency reports |
+| `ALLOWED_ORIGINS` | ✅ | Comma-separated CORS origins, e.g. `http://localhost:3000` |
+| `JWT_SECRET` | ✅ | WebSocket auth token signing secret (min. 32 chars) |
+| `REQUIRE_AUTH` | ✅ | `true`/`false`; must be `true` when `NODE_ENV=production` |
+| `DATABASE_URL` | ✅ | Postgres connection string (Prisma) |
+| `REDIS_URL` | ✅ | Redis connection string |
+| `POSTGRES_PASSWORD` | ✅ (compose) | Postgres container password; compose fails fast without it |
+| `DEEPGRAM_API_KEY` | ✅ | Deepgram streaming ASR |
+| `ASR_MODEL` | ✅ | Deepgram model, e.g. `nova-3` |
+| `ASR_LANGUAGE` | ✅ | ASR language, e.g. `en-US` |
+| `ASR_ENDPOINTING_MS` | ✅ | Endpointing silence in ms (100–2000) |
+| `ASR_CONNECT_TIMEOUT_MS` | ✅ | Deepgram WebSocket connection timeout |
+| `LLM_PROVIDER` | ✅ | `groq` or `openai` |
+| `GROQ_API_KEY` + `GROQ_BASE_URL` + `GROQ_MODEL` | ✅ if `LLM_PROVIDER=groq` | Groq LLM config |
+| `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` | ✅ if `LLM_PROVIDER=openai` | OpenAI LLM config |
+| `LLM_REQUEST_TIMEOUT_MS` | ✅ | LLM request timeout |
+| `TOOL_REQUEST_TIMEOUT_MS` | ✅ | External tool request timeout |
+| `TTS_PROVIDER` | ✅ | `auto` / `cartesia` / `elevenlabs` / `browser` |
+| `CARTESIA_API_KEY` + `CARTESIA_VOICE_ID` + `CARTESIA_MODEL_ID` | ✅ if Cartesia selected (or `auto` without ElevenLabs) | Cartesia streaming TTS |
+| `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID` + `ELEVENLABS_MODEL_ID` | ✅ if ElevenLabs selected (or `auto` without Cartesia) | ElevenLabs streaming TTS |
+| `TTS_CONNECT_TIMEOUT_MS` | ✅ | TTS WebSocket connection timeout |
+| `TTS_RESPONSE_TIMEOUT_MS` | ✅ | TTS response timeout |
+| `TTS_STREAMING_MODE` | ✅ | `sentence` for streaming; `buffered` for latency baseline runs |
+| `DATA_RETENTION_DAYS` | ✅ | Days to retain completed sessions, transcripts, and turn metrics (1–3650) |
+| `NEXT_PUBLIC_WS_URL` | ✅ | Browser WebSocket URL, e.g. `ws://127.0.0.1:8080/ws` (no localhost fallback in code) |
+| `SENTRY_DSN` | ⬜ optional | Sentry error reporting; blank = disabled, request data is scrubbed |
+| `MCP_SERVER_URLS` | ⬜ optional | External MCP server URLs, comma-separated; blank = none |
+
+Completed sessions, transcripts, and turn metrics are persisted after disconnect; retention cleanup runs at startup and daily, controlled by `DATA_RETENTION_DAYS`. The API container applies Prisma migrations before starting. Application logs omit transcript text and tool arguments. Sentry is optional and its request data is scrubbed.
 
 ---
 
@@ -445,14 +484,21 @@ pnpm --dir eval generate:latency-fixture
 
 ---
 
+## Authentication & per-user data
+
+- **Sign in:** `POST /api/auth/register` / `POST /api/auth/login` (email + password, scrypt-hashed) sets an httpOnly `va_session` cookie; `POST /api/auth/logout` clears it; `GET /api/auth/me` returns the current user.
+- **WebSocket auth:** the browser exchanges the user session for a short-lived WS JWT via `GET /api/auth/token` (optionally `?resumeSessionId=<id>` for a resume handoff). The WS connection is bound to the authenticated `userId`.
+- **Per-user scoping:** sessions, transcripts, metrics, latency points, and reminders are stored with `userId` and all dashboard/telemetry/reminder API reads+writes are filtered by the signed-in user. A user cannot read or resume another user's session.
+- **Dashboard:** `/dashboard` shows only the signed-in user's conversations (search, pagination, TTFA chart, detail, continue, copy, export `.md`, delete).
+
 ## Limitations
 
 | Limitation | Detail |
 |---|---|
 | Single-instance sessions | WebSocket sessions are pinned to one process; scaling out needs sticky routing or the session registry. |
-| In-memory reminders | `set_reminder` stores reminders in process memory; they do not persist across restarts or trigger notifications. |
+| Persistent reminders | `set_reminder` / `list_reminders` persist reminders in Postgres per signed-in user and surface in the UI; browser push notifications are not wired yet. |
 | Weather tool | Uses [Open-Meteo](https://open-meteo.com/) geocoding; city name matching may fail for small or ambiguous city names. |
-| Demo-level auth | JWT tokens are short-lived but there is no user account system; anyone with the server URL can connect. |
+| Auth scope | Email/password login is implemented (httpOnly session cookie + short-lived WS JWT). There is no email verification, password reset, or OAuth yet. |
 | Browser TTS quality | The fallback `speechSynthesis` voice varies by OS and browser; use Cartesia or ElevenLabs for demos. |
 
 ---
@@ -478,7 +524,7 @@ A complete end-to-end test covers four layers: unit tests, integration smoke tes
 pnpm --dir apps/server test
 ```
 
-Expected output — **18 passing, 0 failing** across 9 suites:
+Expected output — **27 passing, 0 failing** across 13 suites:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -491,6 +537,10 @@ Expected output — **18 passing, 0 failing** across 9 suites:
 | WebSocket Backpressure | 1 | Frame drop at high-water mark |
 | WebSocket Text Input Protocol | 1 | `user.text` parsing, trim, and empty validation |
 | MCP Tool Server & Client | 2 | Dynamic `listTools` discovery and `callTool` execution |
+| SentenceChunker | 2 | Sentence boundary slicing, decimal/abbreviation preservation |
+| Error normalization | 1 | Typed `AppError` / `ErrorCode` mapping without secret leaks |
+| Tools, reminders & session read APIs | 3 | Global timezones (Tokyo), reminder persistence, session/telemetry DTOs |
+| WebSocket session integration | 3 | End-to-end mocked text turn, barge-in abort/trim, TTS browser fallback |
 
 ### 2 — Integration Smoke Test (servers must be running)
 
@@ -509,7 +559,7 @@ Then open **http://localhost:3000** in Chrome or Edge (required for `AudioWorkle
 
 | Check | Expected |
 |---|---|
-| `GET http://localhost:8080/health` | `{"status":"ok"}` |
+| `GET http://localhost:8080/health` | `{"ok":true,"ts":...}` |
 | `GET http://localhost:8080/metrics` | Prometheus text format, `turn_latency_ms_bucket` present |
 | Browser console | No red errors; WebSocket connects |
 | Mic button click | Recording indicator turns active |
@@ -556,7 +606,7 @@ curl http://localhost:8080/metrics | grep turn_latency
 | **Sentence-1 TTS p50** | ≤ 400 ms | > 700 ms | **356 ms** | ✅ Pass |
 | **Word Error Rate (WER)** | ≤ 12 % | > 20 % | **10.3 %** (35 clips, 331 words) | ✅ Pass |
 | **Barge-in latency** | ≤ 300 ms (audio stops) | > 500 ms | < 200 ms (AbortController) | ✅ Pass |
-| **Unit test pass rate** | 100 % (15/15) | Any failure | **15/15** | ✅ Pass |
+| **Unit test pass rate** | 100 % (27/27) | Any failure | **27/27** | ✅ Pass |
 | **Redis rate-limit** | Enforces 10 req/10 s window | No enforcement | Enforced (sliding window) | ✅ Pass |
 | **JWT auth** | Rejects tampered tokens | Accepts any token | Rejects invalid tokens | ✅ Pass |
 | **Offline resilience** | Weather tool falls back gracefully | Crash / exception | Falls back to cached `21°C light winds` | ✅ Pass |
