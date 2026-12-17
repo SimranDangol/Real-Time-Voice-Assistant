@@ -13,6 +13,9 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      # Prisma config requires DATABASE_URL to be present; generate/validate do not connect.
+      DATABASE_URL: postgresql://postgres:pass@localhost:5432/voiceassistant?schema=public
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,8 +35,6 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Validate and generate Prisma client
-        env:
-          DATABASE_URL: postgresql://postgres:pass@localhost:5432/voiceassistant?schema=public
         run: |
           pnpm --dir apps/server exec prisma validate --schema prisma/schema.prisma
           pnpm --dir apps/server exec prisma generate --schema prisma/schema.prisma
