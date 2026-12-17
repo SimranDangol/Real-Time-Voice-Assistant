@@ -1,12 +1,29 @@
 # Real-Time Voice Assistant
 
-[Live Demo](https://real-time-voice-assistant-acno.vercel.app/)
+[![CI](https://github.com/SimranDangol/Real-Time-Voice-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/SimranDangol/Real-Time-Voice-Assistant/actions/workflows/ci.yml)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
+
+[Live Demo](https://real-time-voice-assistant-acno.vercel.app/) · [GitHub](https://github.com/SimranDangol) · [Report an Issue](https://github.com/SimranDangol/Real-Time-Voice-Assistant/issues)
 
 > First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
-A browser-based voice assistant targeting **sub-second time-to-first-audio** with real-time streaming transcription, LLM reasoning with function calling, barge-in cancellation, and streaming TTS.
+A full-stack, browser-based voice assistant that streams 16 kHz PCM audio over WebSockets for real-time transcription, LLM reasoning, function calling, and streaming text-to-speech. It also supports interruption-aware barge-in, per-user sessions, observability, and MCP tools.
 
 > **Sub-second performance verified:** p50 Time-to-First-Audio (TTFA) of **877ms** with 10.3% WER across multi-condition benchmarks.
+
+### Key Achievements
+
+- **Streaming real-time pipeline:** Browser AudioWorklet → WebSocket → Deepgram Nova-3 ASR → streaming LLM → sentence-chunked TTS.
+- **Low-latency voice output:** 877ms p50 TTFA in the recorded evaluation.
+- **Atomic barge-in:** aborts in-flight LLM/TTS work and flushes browser playback.
+- **Production-oriented backend:** authenticated per-user sessions, PostgreSQL persistence, Redis/BullMQ, Prometheus metrics, Docker, and CI.
+
+### Tech Stack
+
+- **Frontend:** Next.js, React, TypeScript, Web Audio/AudioWorklet
+- **Backend:** Node.js, Express, WebSockets, Zod, Prisma, PostgreSQL, Redis, BullMQ
+- **AI/Voice:** Deepgram Nova-3, Groq/OpenAI LLMs, Cartesia/ElevenLabs TTS, MCP
+- **Engineering:** pnpm workspaces, Docker/Docker Compose, GitHub Actions, Prometheus
 
 ## Demo Screenshots
 
@@ -23,6 +40,9 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 | ![Test results and metrics](docs/screenshots/05-test-results-metrics.png) |
 
 ---
+
+<details>
+<summary><strong>Architecture and system design diagrams</strong></summary>
 
 ## Architecture
 
@@ -228,6 +248,8 @@ classDiagram
 
 ---
 
+</details>
+
 ## Why these design decisions?
 
 | Decision | Rationale |
@@ -386,7 +408,7 @@ cp .env.example .env
 # 3. Start infrastructure
 docker compose up -d redis db
 
-# 4. Apply database migrations (uses the pinned Prisma 6 from this workspace)
+# 4. Apply database migrations
 pnpm --dir apps/server db:deploy
 # If you run Prisma manually, use the workspace binary (not `npx prisma@latest`):
 #   pnpm --dir apps/server exec prisma migrate deploy --schema prisma/schema.prisma
