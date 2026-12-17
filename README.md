@@ -14,9 +14,9 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 |---|---|
 | ![Login](docs/screenshots/01-login.png) | ![Home](docs/screenshots/02-home.png) |
 
-| Conversation Dashboard | Session Detail (resume / export / metrics) |
+| Working App | Session Detail (resume / export / metrics) |
 |---|---|
-| ![Dashboard](docs/screenshots/03-dashboard.png) | ![Session detail](docs/screenshots/04-dashboard-detail.png) |
+| ![Working app](docs/screenshots/11-app-working.png) | ![Session detail](docs/screenshots/04-dashboard-detail.png) |
 
 | E2E Test Results & Measured Metrics |
 |---|
