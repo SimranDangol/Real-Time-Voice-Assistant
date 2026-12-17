@@ -22,14 +22,6 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 |---|
 | ![Test results and metrics](docs/screenshots/05-test-results-metrics.png) |
 
-| Working App (1) | Working App (2) |
-|---|---|
-| ![Working app 1](docs/screenshots/07-working-1.png) | ![Working app 2](docs/screenshots/08-working-2.png) |
-
-| Working App (3) | Working App (4) |
-|---|---|
-| ![Working app 3](docs/screenshots/09-working-3.png) | ![Working app 4](docs/screenshots/10-working-4.png) |
-
 ---
 
 ## Architecture
