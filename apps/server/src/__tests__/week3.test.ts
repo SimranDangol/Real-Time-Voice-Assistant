@@ -1,9 +1,11 @@
+import "./env-setup.js";
+import "./test-init.js";
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { BargeInManager } from "../pipeline/bargein.js";
 import { issueToken, verifyToken } from "../auth.js";
 import { executeTool } from "../tools/index.js";
-import { checkRateLimit, setCachedToolResult, getCachedToolResult, closeRedis } from "../redis.js";
+import { checkRateLimit, setCachedToolResult, getCachedToolResult } from "../redis.js";
 import { prometheusRegistry, TurnTimer } from "../metrics.js";
 import { shouldDropBinaryFrame, MAX_WS_BUFFERED_BYTES } from "../ws/backpressure.js";
 import { parseClientMessage } from "../ws/protocol.js";
@@ -80,18 +82,52 @@ describe("Week 3: Voice Tools", () => {
   });
 
   it("executes set_reminder tool", async () => {
-    const result = await executeTool("set_reminder", { task: "call mom", time: "5 PM" });
+    const result = await executeTool("set_reminder", { task: "call mom", time: "5 PM" }, { userId: "test-user-1" });
     assert.equal(result, "I have set a reminder to call mom for 5 PM.");
   });
 
-  it("executes get_weather with caching", async () => {
-    const result = await executeTool("get_weather", { location: "Pokhara" });
-    assert.match(result, /Pokhara/i);
+  it("executes get_weather with caching against a stubbed weather API", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("api.open-meteo.com/v1/forecast")) {
+        return new Response(
+          JSON.stringify({ current_weather: { temperature: 21.4, windspeed: 5 } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch in weather test: ${url}`);
+    }) as typeof fetch;
 
-    // Verify cache was set
-    const cached = await getCachedToolResult("weather:pokhara");
-    assert.ok(cached);
-    assert.equal(cached, result);
+    try {
+      const result = await executeTool("get_weather", { location: "Pokhara" });
+      assert.match(result, /Pokhara/i);
+      assert.match(result, /21°C/);
+
+      // Verify the real API result was cached (no fabricated fallback)
+      const cached = await getCachedToolResult("weather:pokhara");
+      assert.ok(cached);
+      assert.equal(cached, result);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns an honest error instead of fabricated weather when the API is unreachable", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error("network unreachable");
+    }) as typeof fetch;
+
+    try {
+      const result = await executeTool("get_weather", { location: "Tokyo" });
+      assert.match(result, /couldn't reach the weather service/i);
+
+      const cached = await getCachedToolResult("weather:tokyo");
+      assert.equal(cached, null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
@@ -132,10 +168,6 @@ describe("Week 3: Prometheus Observability Metrics", () => {
     assert.match(output, /voice_assistant_llm_ttft_ms_bucket/);
     assert.match(output, /voice_assistant_sentence1_ms_bucket/);
   });
-
-  after(async () => {
-    await closeRedis();
-  });
 });
 
 describe("WebSocket Backpressure", () => {
@@ -169,7 +201,7 @@ describe("MCP Tool Server & Client", () => {
   });
 
   it("executes tools through MCP callTool", async () => {
-    const reminder = await callMcpTool("set_reminder", { task: "submit application", time: "tomorrow" });
+    const reminder = await callMcpTool("set_reminder", { task: "submit application", time: "tomorrow" }, { context: { userId: "test-user-1" } });
     assert.equal(reminder, "I have set a reminder to submit application for tomorrow.");
 
     const time = await callMcpTool("get_current_time", { location: "London" });
