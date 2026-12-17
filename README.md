@@ -12,7 +12,7 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 | Login (per-user) | App Preview |
 |---|---|
-| ![Login](docs/screenshots/01-login.png) | ![App preview](docs/app-preview.png) |
+| <img src="docs/screenshots/01-login.png" alt="Login" width="360"> | <img src="docs/app-preview.png" alt="App preview" width="520"> |
 
 | Session Detail (resume / export / metrics) |
 |---|
