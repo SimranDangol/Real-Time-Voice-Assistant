@@ -1,6 +1,6 @@
 import { createClient, LiveTranscriptionEvents } from "@deepgram/sdk";
 import type { Logger } from "pino";
-import { getTimeoutMs } from "./request.js";
+import { getConfig } from "../config.js";
 
 export interface ASRCallbacks {
   onPartial: (text: string) => void;
@@ -16,6 +16,9 @@ export interface ASRHandle {
   close: () => void;
 }
 
+/** Bound pre-open audio queue (~1.5s of 20ms frames) to prevent unbounded memory growth. */
+const MAX_ASR_QUEUE_CHUNKS = 75;
+
 /**
  * Opens a Deepgram live-transcription connection and wires up the callbacks.
  * Audio format expected: mono PCM-16, 16 kHz.
@@ -25,34 +28,37 @@ export function createDeepgramASR(
   callbacks: ASRCallbacks,
   log: Logger
 ): ASRHandle {
+  const config = getConfig();
   const dg = createClient(apiKey);
 
   const conn = dg.listen.live({
-    model: "nova-3",
-    language: "en-US",
+    model: config.asrModel,
+    language: config.asrLanguage,
     encoding: "linear16",
     sample_rate: 16000,
     channels: 1,
-    interim_results: true,   // partial transcripts
-    endpointing: 300,         // ms of silence before end-of-utterance
-    utterance_end_ms: 1000,  // fire UtteranceEnd after speech silence
+    interim_results: true,              // partial transcripts
+    endpointing: config.asrEndpointingMs, // ms of silence before end-of-utterance
+    utterance_end_ms: 1000,             // fire UtteranceEnd after speech silence
   });
 
-  // Buffer audio that arrives before the socket is open
   const queue: Array<Buffer | ArrayBuffer> = [];
   let ready = false;
   let closed = false;
 
-  // Utterance accumulation: Deepgram emits is_final for interim segments;
-  // speech_final indicates the user has finished speaking the complete utterance.
   let accumulated = "";
   let fallbackTimer: NodeJS.Timeout | null = null;
 
-  const flushUtterance = () => {
+  const clearFallbackTimer = () => {
     if (fallbackTimer) {
       clearTimeout(fallbackTimer);
       fallbackTimer = null;
     }
+  };
+
+  const flushUtterance = () => {
+    clearFallbackTimer();
+    if (closed) return;
     const finalUtterance = accumulated.trim();
     if (finalUtterance) {
       accumulated = "";
@@ -63,14 +69,21 @@ export function createDeepgramASR(
   const connectTimeout = setTimeout(() => {
     if (ready || closed) return;
     closed = true;
+    clearFallbackTimer();
+    queue.length = 0;
     const error = new Error("Deepgram connection timed out");
     log.error("Deepgram connection timed out");
     callbacks.onError(error);
-    conn.finish();
-  }, getTimeoutMs("ASR_CONNECT_TIMEOUT_MS", 10_000));
+    try {
+      conn.finish();
+    } catch {
+      /* ignore */
+    }
+  }, config.asrConnectTimeoutMs);
 
   conn.on(LiveTranscriptionEvents.Open, () => {
     clearTimeout(connectTimeout);
+    if (closed) return;
     log.info("Deepgram connection open");
     ready = true;
     for (const chunk of queue) {
@@ -80,6 +93,7 @@ export function createDeepgramASR(
   });
 
   conn.on(LiveTranscriptionEvents.Transcript, (data: any) => {
+    if (closed) return;
     const alt = data?.channel?.alternatives?.[0];
     const text: string = (alt?.transcript ?? "").trim();
     const isFinal = Boolean(data?.is_final);
@@ -91,21 +105,17 @@ export function createDeepgramASR(
       }
 
       if (speechFinal) {
-        // Endpointing detected: complete user turn finished
         flushUtterance();
       } else {
-        // Segment finalized but user is still speaking; show live partial
         if (accumulated) {
           callbacks.onPartial(accumulated);
         }
-        // Fallback silence timer in case speech_final is dropped
-        if (fallbackTimer) clearTimeout(fallbackTimer);
+        clearFallbackTimer();
         fallbackTimer = setTimeout(() => {
           flushUtterance();
         }, 700);
       }
     } else if (text) {
-      // Interim delta partial result
       const livePartial = accumulated ? `${accumulated} ${text}` : text;
       callbacks.onPartial(livePartial);
     }
@@ -116,15 +126,24 @@ export function createDeepgramASR(
   });
 
   conn.on(LiveTranscriptionEvents.Error, (err) => {
+    clearTimeout(connectTimeout);
+    clearFallbackTimer();
     const error = err instanceof Error ? err : new Error("Deepgram connection failed");
     log.error({ errorName: error.name }, "Deepgram error");
-    callbacks.onError(error);
+    if (!closed) {
+      callbacks.onError(error);
+    }
   });
 
   conn.on(LiveTranscriptionEvents.Close, () => {
     clearTimeout(connectTimeout);
+    clearFallbackTimer();
+    queue.length = 0;
     log.info("Deepgram connection closed");
-    if (!closed) callbacks.onClose();
+    if (!closed) {
+      closed = true;
+      callbacks.onClose();
+    }
   });
 
   return {
@@ -133,14 +152,24 @@ export function createDeepgramASR(
       if (ready) {
         conn.send(data as any);
       } else {
+        if (queue.length >= MAX_ASR_QUEUE_CHUNKS) {
+          queue.shift();
+        }
         queue.push(data);
       }
     },
     close() {
       if (closed) return;
       closed = true;
-      try { conn.finish(); } catch { /* ignore */ }
+      clearTimeout(connectTimeout);
+      clearFallbackTimer();
+      queue.length = 0;
+      accumulated = "";
+      try {
+        conn.finish();
+      } catch {
+        /* ignore */
+      }
     },
   };
 }
-

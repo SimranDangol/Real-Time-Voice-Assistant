@@ -1,33 +1,27 @@
 import WebSocket from "ws";
 import type { Logger } from "pino";
-import { getTimeoutMs } from "./request.js";
+import { getConfig } from "../config.js";
+import type { TtsCallbacks, TtsHandle } from "./tts.types.js";
 
-export interface ElevenLabsTTSCallbacks {
-  onAudioChunk: (chunk: Buffer) => void;
-  onError: (err: Error) => void;
-  onDone: () => void;
-  /** Fired when the provider socket closes unexpectedly (not via close()). */
-  onDisconnect?: () => void;
-}
-
-export interface ElevenLabsTTSHandle {
-  sendText: (text: string, isLast?: boolean) => void;
-  close: () => void;
-}
+export type ElevenLabsTTSCallbacks = TtsCallbacks;
+export type ElevenLabsTTSHandle = TtsHandle;
 
 /**
- * ElevenLabs Streaming TTS via WebSocket
- * Uses eleven_turbo_v2_5 for low latency.
+ * ElevenLabs Streaming TTS via WebSocket.
+ * Voice and model are required parameters sourced from validated config —
+ * there are no hardcoded voice/model fallbacks.
  */
 export function createElevenLabsTTS(
   apiKey: string,
   callbacks: ElevenLabsTTSCallbacks,
   log: Logger,
-  voiceId = "21m00Tcm4TlvDq8ikWAM" // Rachel (standard voice)
+  voiceId: string,
+  modelId: string
 ): ElevenLabsTTSHandle {
-  const wsUrl = `wss://api.elevenlabs.io/v1/text-to-speech/${voiceId}/stream-input?model_id=eleven_turbo_v2_5&output_format=pcm_16000`;
+  const config = getConfig();
+  const wsUrl = `wss://api.elevenlabs.io/v1/text-to-speech/${voiceId}/stream-input?model_id=${modelId}&output_format=pcm_16000`;
   const ws = new WebSocket(wsUrl, {
-    handshakeTimeout: getTimeoutMs("TTS_CONNECT_TIMEOUT_MS", 10_000),
+    handshakeTimeout: config.ttsConnectTimeoutMs,
   });
   const queue: Array<{ text: string; isLast: boolean }> = [];
   let isReady = false;
@@ -44,7 +38,7 @@ export function createElevenLabsTTS(
       const error = new Error("ElevenLabs TTS timed out waiting for audio");
       callbacks.onError(error);
       ws.terminate();
-    }, getTimeoutMs("TTS_RESPONSE_TIMEOUT_MS", 15_000));
+    }, config.ttsResponseTimeoutMs);
   };
 
   ws.on("open", () => {

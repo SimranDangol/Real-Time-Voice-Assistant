@@ -1,55 +1,102 @@
 import { Redis } from "ioredis";
 import { logger } from "./logger.js";
+import { getConfig } from "./config.js";
 
-const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
+/**
+ * Redis access port. Production wires the ioredis implementation via
+ * `connectRedis()`; unit tests wire an explicit in-memory fake from
+ * `__tests__/`. There is no implicit in-memory fallback: using the store
+ * before initialization throws, and a failed startup connection fails fast.
+ */
+export interface RedisStore {
+  connect(): Promise<void>;
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+  del(key: string): Promise<void>;
+  sadd(key: string, member: string): Promise<void>;
+  srem(key: string, member: string): Promise<void>;
+  incr(key: string): Promise<number>;
+  expire(key: string, seconds: number): Promise<void>;
+  quit(): Promise<void>;
+}
 
-let redisClient: Redis | null = null;
-let isRedisAvailable = false;
+const SESSION_TTL_SECONDS = 3_600;
 
-try {
-  redisClient = new Redis(redisUrl, {
+let store: RedisStore | null = null;
+
+export function initRedis(next: RedisStore): void {
+  if (store !== null) {
+    throw new Error("Redis store already initialized");
+  }
+  store = next;
+}
+
+function requireStore(): RedisStore {
+  if (store === null) {
+    throw new Error("Redis store not initialized. Call connectRedis() at startup before use.");
+  }
+  return store;
+}
+
+export function createIORedisStore(redisUrl: string): RedisStore {
+  const client = new Redis(redisUrl, {
     maxRetriesPerRequest: 1,
-    retryStrategy(times) {
-      if (times > 3) {
-        logger.warn("Redis unreachable, falling back to in-memory mode");
-        return null; // stop retrying
-      }
-      return Math.min(times * 100, 2000);
+    connectTimeout: 5_000,
+  });
+
+  client.on("error", (err) => {
+    logger.warn({ err: err.message }, "Redis connection error");
+  });
+
+  return {
+    async connect(): Promise<void> {
+      await client.ping();
     },
-    lazyConnect: false,
-  });
-
-  redisClient.on("connect", () => {
-    isRedisAvailable = true;
-    logger.info("Connected to Redis");
-  });
-
-  redisClient.on("error", (err) => {
-    if (isRedisAvailable) {
-      logger.warn({ err: err.message }, "Redis connection error");
-    }
-    isRedisAvailable = false;
-  });
-} catch (err) {
-  logger.warn({ err }, "Failed to initialize Redis client; running with in-memory fallback");
+    async get(key) {
+      return client.get(key);
+    },
+    async set(key, value, ttlSeconds) {
+      await client.set(key, value, "EX", ttlSeconds);
+    },
+    async del(key) {
+      await client.del(key);
+    },
+    async sadd(key, member) {
+      await client.sadd(key, member);
+    },
+    async srem(key, member) {
+      await client.srem(key, member);
+    },
+    async incr(key) {
+      return client.incr(key);
+    },
+    async expire(key, seconds) {
+      await client.expire(key, seconds);
+    },
+    async quit() {
+      try {
+        await client.quit();
+      } catch {
+        client.disconnect();
+      }
+    },
+  };
 }
 
-export function getRedis(): Redis | null {
-  return isRedisAvailable ? redisClient : null;
+/** Connects Redis and wires the store. Throws if Redis is unreachable. */
+export async function connectRedis(): Promise<void> {
+  const next = createIORedisStore(getConfig().redisUrl);
+  await next.connect();
+  initRedis(next);
+  logger.info("Connected to Redis");
 }
-
-// ── In-Memory Fallbacks for Local Dev ──────────────────────────────────────────
-const inMemorySessions = new Map<string, { ip: string; startedAt: number; lastHeartbeat: number }>();
-const inMemoryRateLimits = new Map<string, { count: number; expiresAt: number }>();
-const inMemoryCache = new Map<string, { val: string; expiresAt: number }>();
 
 // ── Session Registry ──────────────────────────────────────────────────────────
 export async function registerSession(
   sessionId: string,
   ip: string,
-  metadata: Record<string, unknown> = {}
+  metadata: Record<string, unknown> = {},
 ): Promise<void> {
-  const client = getRedis();
   const sessionData = {
     ip,
     startedAt: Date.now(),
@@ -57,161 +104,90 @@ export async function registerSession(
     instanceId: process.pid.toString(),
     ...metadata,
   };
-
-  if (client) {
-    try {
-      await client.set(`session:${sessionId}`, JSON.stringify(sessionData), "EX", 3600); // 1 hour TTL
-      await client.sadd("active_sessions", sessionId);
-      return;
-    } catch (err) {
-      logger.warn({ err, sessionId }, "Redis error registering session, using in-memory");
-    }
-  }
-
-  inMemorySessions.set(sessionId, {
-    ip,
-    startedAt: Date.now(),
-    lastHeartbeat: Date.now(),
-  });
+  const client = requireStore();
+  await client.set(`session:${sessionId}`, JSON.stringify(sessionData), SESSION_TTL_SECONDS);
+  await client.sadd("active_sessions", sessionId);
 }
 
 export async function updateSessionHeartbeat(sessionId: string): Promise<void> {
-  const client = getRedis();
-  if (client) {
-    try {
-      const data = await client.get(`session:${sessionId}`);
-      if (data) {
-        const parsed = JSON.parse(data);
-        parsed.lastHeartbeat = Date.now();
-        await client.set(`session:${sessionId}`, JSON.stringify(parsed), "EX", 3600);
-      }
-      return;
-    } catch {
-      // ignore
+  const client = requireStore();
+  try {
+    const data = await client.get(`session:${sessionId}`);
+    if (data) {
+      const parsed = JSON.parse(data) as Record<string, unknown>;
+      parsed.lastHeartbeat = Date.now();
+      await client.set(`session:${sessionId}`, JSON.stringify(parsed), SESSION_TTL_SECONDS);
     }
-  }
-
-  const mem = inMemorySessions.get(sessionId);
-  if (mem) {
-    mem.lastHeartbeat = Date.now();
+  } catch (err) {
+    // Heartbeat failure must not crash a live call; it is logged and the
+    // next heartbeat retries. Startup/readiness still fail fast.
+    logger.warn({ err: err instanceof Error ? err.message : String(err), sessionId }, "Redis heartbeat failed");
   }
 }
 
 export async function unregisterSession(sessionId: string): Promise<void> {
-  const client = getRedis();
-  if (client) {
-    try {
-      await client.del(`session:${sessionId}`);
-      await client.srem("active_sessions", sessionId);
-      return;
-    } catch (err) {
-      logger.warn({ err, sessionId }, "Redis error unregistering session");
-    }
-  }
-
-  inMemorySessions.delete(sessionId);
+  const client = requireStore();
+  await client.del(`session:${sessionId}`);
+  await client.srem("active_sessions", sessionId);
 }
 
 // ── Rate Limiting ─────────────────────────────────────────────────────────────
 /**
- * Sliding window / fixed window rate limiter.
- * Returns { allowed: boolean, remaining: number, resetSeconds: number }
+ * Fixed-window rate limiter backed by Redis counters.
+ * Fails closed: any store error denies the request (production behavior in
+ * every environment; the store is required infrastructure, not optional).
+ * Returns { allowed, remaining }.
  */
 export async function checkRateLimit(
   key: string,
   limit: number,
-  windowSeconds: number
+  windowSeconds: number,
 ): Promise<{ allowed: boolean; remaining: number }> {
-  const client = getRedis();
+  const client = requireStore();
   const redisKey = `ratelimit:${key}`;
-  const failClosed = process.env.NODE_ENV === "production";
-
-  if (!client && failClosed) {
-    logger.error("Redis is unavailable; denying rate-limited request in production");
+  try {
+    const current = await client.incr(redisKey);
+    if (current === 1) {
+      await client.expire(redisKey, windowSeconds);
+    }
+    return { allowed: current <= limit, remaining: Math.max(0, limit - current) };
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err.message : String(err), key },
+      "Redis rate-limit error; denying request (fail closed)",
+    );
     return { allowed: false, remaining: 0 };
   }
-
-  if (client) {
-    try {
-      const current = await client.incr(redisKey);
-      if (current === 1) {
-        await client.expire(redisKey, windowSeconds);
-      }
-      const allowed = current <= limit;
-      return { allowed, remaining: Math.max(0, limit - current) };
-    } catch (err) {
-      if (failClosed) {
-        logger.error({ err }, "Redis rate-limit error; denying request in production");
-        return { allowed: false, remaining: 0 };
-      }
-      logger.warn({ err }, "Redis rate-limit error; allowing request in development");
-      return { allowed: true, remaining: limit };
-    }
-  }
-
-  // In-memory fallback
-  const now = Date.now();
-  const entry = inMemoryRateLimits.get(key);
-  if (!entry || entry.expiresAt < now) {
-    inMemoryRateLimits.set(key, { count: 1, expiresAt: now + windowSeconds * 1000 });
-    return { allowed: true, remaining: limit - 1 };
-  }
-
-  entry.count += 1;
-  const allowed = entry.count <= limit;
-  return { allowed, remaining: Math.max(0, limit - entry.count) };
 }
 
 // ── Short-Lived Tool Result Cache ─────────────────────────────────────────────
 export async function getCachedToolResult(key: string): Promise<string | null> {
-  const client = getRedis();
-  const redisKey = `cache:tool:${key}`;
-
-  if (client) {
-    try {
-      return await client.get(redisKey);
-    } catch {
-      return null;
-    }
+  const client = requireStore();
+  try {
+    return await client.get(`cache:tool:${key}`);
+  } catch (err) {
+    // A cache read failure is a cache miss, never an invented value.
+    logger.warn({ err: err instanceof Error ? err.message : String(err), key }, "Redis cache read failed; treating as miss");
+    return null;
   }
-
-  const now = Date.now();
-  const entry = inMemoryCache.get(key);
-  if (entry && entry.expiresAt > now) {
-    return entry.val;
-  }
-  return null;
 }
 
 export async function setCachedToolResult(
   key: string,
   value: string,
-  ttlSeconds = 120
+  ttlSeconds: number,
 ): Promise<void> {
-  const client = getRedis();
-  const redisKey = `cache:tool:${key}`;
-
-  if (client) {
-    try {
-      await client.set(redisKey, value, "EX", ttlSeconds);
-      return;
-    } catch {
-      // ignore
-    }
+  const client = requireStore();
+  try {
+    await client.set(`cache:tool:${key}`, value, ttlSeconds);
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err), key }, "Redis cache write failed; continuing without cache");
   }
-
-  inMemoryCache.set(key, { val: value, expiresAt: Date.now() + ttlSeconds * 1000 });
 }
 
 export async function closeRedis(): Promise<void> {
-  if (redisClient) {
-    try {
-      await redisClient.quit();
-    } catch {
-      redisClient.disconnect();
-    }
-    redisClient = null;
-    isRedisAvailable = false;
+  if (store !== null) {
+    await store.quit();
+    store = null;
   }
 }
-

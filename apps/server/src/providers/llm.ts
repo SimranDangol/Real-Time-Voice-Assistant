@@ -1,6 +1,11 @@
 import type { Logger } from "pino";
 import { getMcpTools, callMcpTool } from "../mcp/client.js";
-import { fetchWithRetry, getTimeoutMs } from "./request.js";
+import { fetchWithRetry } from "./request.js";
+import { AppError } from "../errors.js";
+import { getConfig, type LlmProviderConfig } from "../config.js";
+
+/** Spoken replies are capped so one answer cannot ramble on TTS. */
+const MAX_VOICE_RESPONSE_TOKENS = 200;
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -17,10 +22,30 @@ export interface StreamReplyOptions {
   onPartial?: (fullText: string) => void;
   onFinal: (fullText: string) => void;
   onFirstToken?: () => void;
-  onToolCall?: (toolName: string, args: Record<string, any>, result: string) => void;
+  onToolCall?: (toolName: string, args: Record<string, unknown>, result: string) => void;
   onError: (err: Error) => void;
   signal?: AbortSignal;
   log: Logger;
+  userId?: string;
+}
+
+const MAX_TOOL_ROUNDS = 3;
+
+function resolveLlmConfig(): LlmProviderConfig {
+  const config = getConfig();
+  // Startup validation guarantees the selected provider config is complete;
+  // this branch is defensive and unreachable with valid configuration.
+  const selected = config.llmProvider === "groq" ? config.groq : config.openai;
+  if (selected === undefined) {
+    throw new AppError({
+      code: "llm_unavailable",
+      message: "Language model provider is not configured on the server.",
+      retryable: false,
+      statusCode: 503,
+      component: "llm",
+    });
+  }
+  return selected;
 }
 
 export async function streamAssistantReply({
@@ -34,29 +59,9 @@ export async function streamAssistantReply({
   onError,
   signal,
   log,
+  userId,
 }: StreamReplyOptions): Promise<void> {
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-
-  let apiKey: string | undefined;
-  let baseUrl: string;
-  let model: string;
-
-  if (groqKey && !openaiKey) {
-    apiKey = groqKey;
-    baseUrl = process.env.GROQ_BASE_URL ?? "https://api.groq.com/openai/v1";
-    model = process.env.GROQ_MODEL ?? "openai/gpt-oss-20b";
-  } else {
-    apiKey = openaiKey;
-    baseUrl = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
-    model = process.env.OPENAI_MODEL ?? "gpt-4o-mini";
-  }
-
-  baseUrl = baseUrl.replace(/\/$/, "");
-
-  if (!apiKey) {
-    throw new Error("Neither OPENAI_API_KEY nor GROQ_API_KEY is configured in .env");
-  }
+  const { apiKey, baseUrl, model } = resolveLlmConfig();
 
   const systemMessage: ChatMessage = {
     role: "system",
@@ -69,7 +74,6 @@ export async function streamAssistantReply({
     messages.push({ role: "user", content: prompt });
   }
 
-  // Helper to run a streaming chat completion request
   const tools = await getMcpTools();
 
   async function runStream(msgs: ChatMessage[]): Promise<{
@@ -77,31 +81,41 @@ export async function streamAssistantReply({
     toolCalls: Array<{ id: string; name: string; arguments: string }>;
     fullText: string;
   }> {
-    const { response, dispose } = await fetchWithRetry(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+    const { response, dispose } = await fetchWithRetry(
+      `${baseUrl}/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal,
+        body: JSON.stringify({
+          model,
+          temperature: 0.7,
+          max_tokens: MAX_VOICE_RESPONSE_TOKENS,
+          stream: true,
+          tools,
+          tool_choice: "auto",
+          messages: msgs,
+        }),
       },
-      signal,
-      body: JSON.stringify({
-        model,
-        temperature: 0.7,
-        stream: true,
-        tools,
-        tool_choice: "auto",
-        messages: msgs,
-      }),
-    }, {
-      provider: "LLM",
-      timeoutMs: getTimeoutMs("LLM_REQUEST_TIMEOUT_MS", 30_000),
-      signal,
-      log,
-    });
+      {
+        provider: "LLM",
+        timeoutMs: getConfig().llmRequestTimeoutMs,
+        signal,
+        log,
+      }
+    );
 
     if (!response.body) {
       dispose();
-      throw new Error("LLM response body is empty");
+      throw new AppError({
+        code: "llm_error",
+        message: "LLM response body was empty.",
+        retryable: true,
+        component: "llm",
+      });
     }
 
     const reader = response.body.getReader();
@@ -110,7 +124,6 @@ export async function streamAssistantReply({
     let fullText = "";
     let isFirstToken = true;
 
-    // Collect streaming tool calls
     const toolCallsMap = new Map<number, { id: string; name: string; arguments: string }>();
 
     try {
@@ -151,7 +164,6 @@ export async function streamAssistantReply({
             const deltaContent = choice?.delta?.content;
             const deltaToolCalls = choice?.delta?.tool_calls;
 
-            // Accumulate tool calls if model decided to call tools
             if (deltaToolCalls && Array.isArray(deltaToolCalls)) {
               for (const tc of deltaToolCalls) {
                 const idx = tc.index ?? 0;
@@ -163,7 +175,6 @@ export async function streamAssistantReply({
               }
             }
 
-            // Emit regular voice content
             if (typeof deltaContent === "string" && deltaContent.length > 0) {
               if (isFirstToken) {
                 isFirstToken = false;
@@ -174,7 +185,10 @@ export async function streamAssistantReply({
               onPartial?.(fullText);
             }
           } catch (err) {
-            log.warn({ errorName: err instanceof Error ? err.name : "unknown" }, "Skipping malformed LLM stream chunk");
+            log.warn(
+              { errorName: err instanceof Error ? err.name : "unknown" },
+              "Skipping malformed LLM stream chunk"
+            );
           }
         }
       }
@@ -192,54 +206,69 @@ export async function streamAssistantReply({
   }
 
   try {
-    const firstPass = await runStream(messages);
-    if (signal?.aborted) return;
+    let round = 0;
+    let finalText = "";
 
-    if (firstPass.hasToolCalls) {
-      log.info({ toolCount: firstPass.toolCalls.length }, "LLM invoked voice tools");
+    while (round <= MAX_TOOL_ROUNDS) {
+      const pass = await runStream(messages);
+      if (signal?.aborted) return;
 
-      // Build assistant tool call message
-      const assistantMsg: ChatMessage = {
+      if (!pass.hasToolCalls || round === MAX_TOOL_ROUNDS) {
+        finalText = pass.fullText.trim();
+        break;
+      }
+
+      round += 1;
+      log.info({ toolCount: pass.toolCalls.length, round }, "LLM invoked voice tools");
+
+      const normalizedToolCalls = pass.toolCalls.map((tc, index) => ({
+        id: tc.id || `call_${Date.now()}_${round}_${index}`,
+        name: tc.name,
+        arguments: tc.arguments,
+      }));
+
+      messages.push({
         role: "assistant",
-        content: firstPass.fullText || undefined,
-        tool_calls: firstPass.toolCalls.map((tc) => ({
-          id: tc.id || `call_${Date.now()}`,
+        content: pass.fullText || undefined,
+        tool_calls: normalizedToolCalls.map((tc) => ({
+          id: tc.id,
           type: "function",
           function: {
             name: tc.name,
             arguments: tc.arguments,
           },
         })),
-      };
-      messages.push(assistantMsg);
+      });
 
-      // Execute each tool call
-      for (const tc of firstPass.toolCalls) {
-        let parsedArgs: Record<string, any> = {};
+      for (const tc of normalizedToolCalls) {
+        let parsedArgs: Record<string, unknown> = {};
         try {
-          parsedArgs = tc.arguments ? JSON.parse(tc.arguments) : {};
+          parsedArgs = tc.arguments ? (JSON.parse(tc.arguments) as Record<string, unknown>) : {};
         } catch {
           parsedArgs = {};
         }
 
-        const toolResult = await callMcpTool(tc.name, parsedArgs, { signal });
+        let toolResult: string;
+        try {
+          toolResult = await callMcpTool(tc.name, parsedArgs, { signal, context: { userId } });
+        } catch (toolErr) {
+          if (signal?.aborted) return;
+          const reason = toolErr instanceof Error ? toolErr.message : "tool execution failed";
+          log.warn({ tool: tc.name, reason }, "Voice tool failed; returning graceful fallback to LLM");
+          toolResult = `Tool ${tc.name} is temporarily unavailable (${reason}). Apologize briefly and answer without it.`;
+        }
+
         onToolCall?.(tc.name, parsedArgs, toolResult);
 
         messages.push({
           role: "tool",
-          tool_call_id: tc.id || assistantMsg.tool_calls?.[0]?.id,
+          tool_call_id: tc.id,
           content: toolResult,
         });
       }
-
-      // Stream the synthesized voice reply incorporating the tool output
-      const secondPass = await runStream(messages);
-      if (signal?.aborted) return;
-
-      onFinal(secondPass.fullText.trim());
-    } else {
-      onFinal(firstPass.fullText.trim());
     }
+
+    onFinal(finalText);
   } catch (err) {
     if (signal?.aborted) {
       log.info("LLM stream aborted");

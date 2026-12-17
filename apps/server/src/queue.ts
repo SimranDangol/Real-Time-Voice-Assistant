@@ -1,8 +1,9 @@
 import { Queue, Worker, type Job } from "bullmq";
-import { getRedis } from "./redis.js";
+import { Redis } from "ioredis";
 import { logger } from "./logger.js";
 import { persistSession, type PersistedSession } from "./db.js";
 import { captureError } from "./sentry.js";
+import { getConfig } from "./config.js";
 
 export interface TurnSummary {
   turnId: string;
@@ -17,13 +18,12 @@ export interface TurnSummary {
 
 export interface PostCallJobData extends PersistedSession {
   turnCount: number;
+  userId?: string;
 }
 
 const QUEUE_NAME = "post-call-summary";
 let postCallQueue: Queue<PostCallJobData> | null = null;
 let postCallWorker: Worker<PostCallJobData> | null = null;
-
-const redisUrl = process.env.REDIS_URL ?? "redis://localhost:6379";
 
 async function processPostCallSummary(data: PostCallJobData): Promise<void> {
   await persistSession(data);
@@ -43,65 +43,64 @@ async function processPostCallSummary(data: PostCallJobData): Promise<void> {
       avgTtfa,
       interruptedTurns: data.turns.filter((turn) => turn.interrupted).length,
     },
-    "Processed post-call summary"
+    "Processed post-call summary",
   );
 }
 
-export function initQueue(): void {
-  try {
-    const url = new URL(redisUrl);
-    const connection = {
-      host: url.hostname || "127.0.0.1",
-      port: Number(url.port) || 6379,
-      password: url.password || undefined,
-      maxRetriesPerRequest: null, // Required by BullMQ
-    };
+function createBullMqConnection(redisUrl: string): Redis {
+  // BullMQ requires maxRetriesPerRequest: null on its connections.
+  return new Redis(redisUrl, { maxRetriesPerRequest: null, connectTimeout: 5_000 });
+}
 
-    postCallQueue = new Queue<PostCallJobData>(QUEUE_NAME, { connection });
+/**
+ * Initializes the BullMQ queue and worker against the required Redis.
+ * Throws on connection failure — startup must not silently degrade to
+ * inline execution.
+ */
+export async function initQueue(): Promise<void> {
+  const redisUrl = getConfig().redisUrl;
+  const queueConnection = createBullMqConnection(redisUrl);
+  const workerConnection = createBullMqConnection(redisUrl);
 
-    postCallWorker = new Worker<PostCallJobData>(
-      QUEUE_NAME,
-      async (job: Job<PostCallJobData>) => {
-        await processPostCallSummary(job.data);
-        return { processedAt: new Date().toISOString() };
-      },
-      { connection }
-    );
+  await queueConnection.ping();
 
-    postCallWorker.on("failed", (job, err) => {
-      logger.error({ jobId: job?.id, err }, "Post-call summary job failed");
-      captureError(err, { component: "post-call-queue" });
-    });
+  postCallQueue = new Queue<PostCallJobData>(QUEUE_NAME, { connection: queueConnection });
+  postCallWorker = new Worker<PostCallJobData>(
+    QUEUE_NAME,
+    async (job: Job<PostCallJobData>) => {
+      await processPostCallSummary(job.data);
+      return { processedAt: new Date().toISOString() };
+    },
+    { connection: workerConnection },
+  );
 
-    logger.info("BullMQ post-call queue initialized");
-  } catch (err) {
-    logger.warn({ err }, "Could not initialize BullMQ worker/queue, will use in-memory fallback");
-  }
+  postCallWorker.on("failed", (job, err) => {
+    logger.error({ jobId: job?.id, err }, "Post-call summary job failed");
+    captureError(err, { component: "post-call-queue" });
+  });
+
+  logger.info("BullMQ post-call queue initialized");
 }
 
 export async function enqueuePostCallSummary(data: PostCallJobData): Promise<void> {
-  if (postCallQueue && getRedis()) {
-    try {
-      await postCallQueue.add("summarize", data, {
-        attempts: 2,
-        backoff: { type: "exponential", delay: 1000 },
-        removeOnComplete: 100,
-        removeOnFail: 500,
-      });
-      return;
-    } catch (err) {
-      logger.warn({ err }, "Failed to push to BullMQ queue, executing inline fallback");
-    }
+  if (postCallQueue === null) {
+    throw new Error("Post-call queue not initialized. Call initQueue() at startup before use.");
   }
-
-  await processPostCallSummary(data);
+  await postCallQueue.add("summarize", data, {
+    attempts: 2,
+    backoff: { type: "exponential", delay: 1000 },
+    removeOnComplete: 100,
+    removeOnFail: 500,
+  });
 }
 
 export async function closeQueue(): Promise<void> {
   if (postCallWorker) {
     await postCallWorker.close();
+    postCallWorker = null;
   }
   if (postCallQueue) {
     await postCallQueue.close();
+    postCallQueue = null;
   }
 }

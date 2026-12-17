@@ -10,6 +10,9 @@ export interface ActiveTurn {
   startTime: number;
 }
 
+/** Most recent persisted messages injected when resuming a conversation. */
+const MAX_SEEDED_MESSAGES = 20;
+
 export class BargeInManager {
   private activeTurn: ActiveTurn | null = null;
   private conversationHistory: ChatMessage[] = [];
@@ -99,6 +102,30 @@ export class BargeInManager {
       });
       this.activeTurn = null;
     }
+  }
+
+  /**
+   * Seeds conversation history from a persisted past session (dashboard
+   * "Continue conversation"). Only user/assistant messages with content are
+   * kept, capped to the most recent MAX_SEEDED_MESSAGES so a resumed call
+   * starts with bounded context. Returns the number of messages seeded.
+   * Must not be called while a turn is active.
+   */
+  seedHistory(messages: ChatMessage[]): number {
+    if (this.activeTurn) {
+      throw new Error("Cannot seed history while a turn is active");
+    }
+    const seeded = messages
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          typeof m.content === "string" &&
+          m.content.trim().length > 0,
+      )
+      .slice(-MAX_SEEDED_MESSAGES)
+      .map((m) => ({ role: m.role, content: m.content as string }));
+    this.conversationHistory = seeded;
+    return seeded.length;
   }
 
   getHistory(): ChatMessage[] {
