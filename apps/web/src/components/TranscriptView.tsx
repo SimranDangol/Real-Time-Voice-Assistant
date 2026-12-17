@@ -7,7 +7,7 @@ export interface TranscriptEntry {
   role: "user" | "assistant" | "tool";
   text: string;
   isFinal: boolean;
-  toolCall?: { name: string; args: Record<string, any>; result: string };
+  toolCall?: { name: string; args: Record<string, unknown>; result: string };
   interrupted?: boolean;
 }
 
@@ -33,7 +33,7 @@ export function TranscriptView({ transcripts, onPromptClick }: Props) {
           No conversation history yet
         </p>
         <p className="text-xs text-slate-400 max-w-sm mb-6">
-          Press Start Session, type below, or click any prompt to hear a response:
+          Press Start Voice + Chat, type below, or click any prompt to hear a response:
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
@@ -69,12 +69,22 @@ export function TranscriptView({ transcripts, onPromptClick }: Props) {
       {transcripts.map((entry) => {
         if (entry.role === "tool") {
           return (
-            <div key={entry.id} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs font-mono">
-              <span className="text-amber-400 font-bold">⚡ TOOL</span>
-              <span className="text-zinc-200 font-semibold">{entry.toolCall?.name}</span>
-              <span className="text-zinc-400 truncate">
-                {JSON.stringify(entry.toolCall?.args ?? {})}
-              </span>
+            <div
+              key={entry.id}
+              className="flex flex-col gap-1 px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs font-mono"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-amber-400 font-bold">⚡ TOOL</span>
+                <span className="text-zinc-200 font-semibold">{entry.toolCall?.name}</span>
+                <span className="text-zinc-400 truncate">
+                  {JSON.stringify(entry.toolCall?.args ?? {})}
+                </span>
+              </div>
+              {entry.toolCall?.result && (
+                <div className="text-[11px] text-zinc-400 pl-2 border-l border-zinc-700">
+                  {entry.toolCall.result}
+                </div>
+              )}
             </div>
           );
         }
@@ -102,11 +112,7 @@ export function TranscriptView({ transcripts, onPromptClick }: Props) {
                 isUser
                   ? "bg-zinc-800 text-zinc-100 border border-zinc-700/60"
                   : "bg-zinc-900/90 text-zinc-200 border border-zinc-800"
-              } ${
-                entry.interrupted
-                  ? "border-rose-500/40 bg-rose-950/20"
-                  : ""
-              }`}
+              } ${entry.interrupted ? "border-rose-500/40 bg-rose-950/20" : ""}`}
             >
               <div className="whitespace-pre-wrap">{entry.text}</div>
 

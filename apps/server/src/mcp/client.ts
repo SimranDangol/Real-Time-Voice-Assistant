@@ -3,7 +3,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { logger } from "../logger.js";
-import { TOOLS, executeTool, type ToolDefinition } from "../tools/index.js";
+import { getConfig } from "../config.js";
+import { TOOLS, executeTool, type ToolDefinition, type ToolContext } from "../tools/index.js";
 import { createVoiceMcpServer } from "./server.js";
 
 interface ConnectedMcpEntry {
@@ -84,11 +85,9 @@ async function refreshToolCatalog(): Promise<ToolDefinition[]> {
 
 function parseExternalMcpUrls(override?: string[]): string[] {
   if (override) return override.map((u) => u.trim()).filter(Boolean);
-  const raw = process.env.MCP_SERVER_URLS ?? "";
-  return raw
-    .split(",")
-    .map((u) => u.trim())
-    .filter(Boolean);
+  // Explicitly optional config: unset MCP_SERVER_URLS means no external
+  // servers. The validated config value is used as-is (no invented URLs).
+  return getConfig().mcpServerUrls;
 }
 
 /**
@@ -167,12 +166,13 @@ export async function getMcpTools(): Promise<ToolDefinition[]> {
 export async function callMcpTool(
   name: string,
   args: Record<string, unknown>,
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; context?: ToolContext }
 ): Promise<string> {
   await initMcpTools();
   const client = toolOwner.get(name);
-  if (!client) {
-    return executeTool(name, args);
+  // Local tools need user context (reminders); execute directly when context is provided.
+  if (!client || options?.context?.userId) {
+    return executeTool(name, args, options?.context);
   }
 
   const result = await client.callTool(

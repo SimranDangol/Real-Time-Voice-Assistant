@@ -1,6 +1,9 @@
+import type { Logger } from "pino";
 import { getCachedToolResult, setCachedToolResult } from "../redis.js";
 import { logger } from "../logger.js";
-import { fetchWithRetry, getTimeoutMs } from "../providers/request.js";
+import { fetchWithRetry } from "../providers/request.js";
+import { createReminder, listReminders } from "../db.js";
+import { getConfig } from "../config.js";
 
 export interface ToolDefinition {
   type: "function";
@@ -43,7 +46,7 @@ export const TOOLS: ToolDefinition[] = [
         properties: {
           location: {
             type: "string",
-            description: "City or region to check the time for (e.g. Pokhara, London, UTC)",
+            description: "City or region to check the time for (e.g. Pokhara, Tokyo, London, UTC)",
           },
         },
         required: [],
@@ -54,7 +57,7 @@ export const TOOLS: ToolDefinition[] = [
     type: "function",
     function: {
       name: "set_reminder",
-      description: "Set a reminder for the user with a task description and optional time.",
+      description: "Save a persistent reminder for the user with a task description and optional time.",
       parameters: {
         type: "object",
         properties: {
@@ -68,6 +71,18 @@ export const TOOLS: ToolDefinition[] = [
           },
         },
         required: ["task"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_reminders",
+      description: "List the user's active saved reminders.",
+      parameters: {
+        type: "object",
+        properties: {},
+        required: [],
       },
     },
   },
@@ -85,16 +100,99 @@ const CITY_COORDS: Record<string, { lat: number; lon: number; name: string }> = 
   delhi: { lat: 28.6139, lon: 77.209, name: "Delhi, India" },
 };
 
+const CITY_TIMEZONES: Array<{ keywords: string[]; timeZone: string; label: string }> = [
+  { keywords: ["pokhara", "kathmandu", "nepal"], timeZone: "Asia/Kathmandu", label: "Nepal" },
+  { keywords: ["london", "uk", "britain", "england"], timeZone: "Europe/London", label: "London" },
+  { keywords: ["new york", "nyc", "est", "edt"], timeZone: "America/New_York", label: "New York" },
+  { keywords: ["san francisco", "los angeles", "pst", "pdt", "california"], timeZone: "America/Los_Angeles", label: "Pacific Time" },
+  { keywords: ["chicago", "cst", "cdt"], timeZone: "America/Chicago", label: "Chicago" },
+  { keywords: ["toronto"], timeZone: "America/Toronto", label: "Toronto" },
+  { keywords: ["tokyo", "japan"], timeZone: "Asia/Tokyo", label: "Tokyo" },
+  { keywords: ["paris", "france"], timeZone: "Europe/Paris", label: "Paris" },
+  { keywords: ["berlin", "germany"], timeZone: "Europe/Berlin", label: "Berlin" },
+  { keywords: ["sydney", "australia"], timeZone: "Australia/Sydney", label: "Sydney" },
+  { keywords: ["delhi", "mumbai", "bangalore", "india", "ist"], timeZone: "Asia/Kolkata", label: "India" },
+  { keywords: ["singapore"], timeZone: "Asia/Singapore", label: "Singapore" },
+  { keywords: ["dubai", "uae"], timeZone: "Asia/Dubai", label: "Dubai" },
+  { keywords: ["utc", "gmt"], timeZone: "UTC", label: "UTC" },
+];
+
+async function resolveTimezoneForLocation(
+  location: string,
+  log: Logger
+): Promise<{ timeZone: string; label: string } | null> {
+  const normalized = location.trim().toLowerCase();
+  if (!normalized) return null;
+
+  for (const entry of CITY_TIMEZONES) {
+    if (entry.keywords.some((kw) => normalized.includes(kw))) {
+      return { timeZone: entry.timeZone, label: entry.label };
+    }
+  }
+
+  // Check if user passed an IANA timezone directly (e.g. "Europe/Madrid")
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: location.trim() }).format(new Date());
+    return { timeZone: location.trim(), label: location.trim() };
+  } catch {
+    // Not a direct IANA timezone string
+  }
+
+  const cacheKey = `tz:${normalized}`;
+  const cachedTz = await getCachedToolResult(cacheKey);
+  if (cachedTz) {
+    return { timeZone: cachedTz, label: location.trim() };
+  }
+
+  try {
+    const geoResponse = await fetchWithRetry(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`,
+      {},
+      {
+        provider: "Geocoding",
+        timeoutMs: getConfig().toolRequestTimeoutMs,
+        log,
+      }
+    );
+    try {
+      if (geoResponse.response.ok) {
+        const geoData = (await geoResponse.response.json()) as {
+          results?: Array<{ name?: string; timezone?: string }>;
+        };
+        const first = geoData.results?.[0];
+        if (first?.timezone) {
+          await setCachedToolResult(cacheKey, first.timezone, 86_400);
+          return { timeZone: first.timezone, label: first.name ?? location.trim() };
+        }
+      }
+    } finally {
+      geoResponse.dispose();
+    }
+  } catch {
+    // Offline or geocoding unreachable; fall back cleanly below
+  }
+
+  return null;
+}
+
+export interface ToolContext {
+  userId?: string;
+}
+
 export async function executeTool(
   name: string,
-  args: Record<string, any>
+  args: Record<string, any>,
+  context: ToolContext = {},
 ): Promise<string> {
   const log = logger.child({ tool: name });
   log.info("Executing voice tool");
 
   switch (name) {
     case "get_weather": {
-      const location = (args.location || "Pokhara").trim();
+      const location = typeof args.location === "string" ? args.location.trim() : "";
+      if (!location) {
+        return "I need a city name to check the weather. Which city should I check?";
+      }
       const cacheKey = `weather:${location.toLowerCase()}`;
 
       const cached = await getCachedToolResult(cacheKey);
@@ -108,13 +206,12 @@ export async function executeTool(
         let coords = CITY_COORDS[key];
 
         if (!coords) {
-          // Public geocoding lookup
           const geoResponse = await fetchWithRetry(
             `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`,
             {},
             {
               provider: "Geocoding",
-              timeoutMs: getTimeoutMs("TOOL_REQUEST_TIMEOUT_MS", 10_000),
+              timeoutMs: getConfig().toolRequestTimeoutMs,
               log,
             }
           );
@@ -134,74 +231,89 @@ export async function executeTool(
           }
         }
 
-        if (coords) {
-          try {
-            const weatherResponse = await fetchWithRetry(
-              `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current_weather=true`,
-              {},
-              {
-                provider: "Weather",
-                timeoutMs: getTimeoutMs("TOOL_REQUEST_TIMEOUT_MS", 4_000),
-                log,
-              }
-            );
-            try {
-              if (weatherResponse.response.ok) {
-                const wData = (await weatherResponse.response.json()) as any;
-                const current = wData.current_weather;
-                if (current) {
-                  const tempC = Math.round(current.temperature);
-                  const wind = current.windspeed;
-                  const result = `In ${coords.name}, it is currently ${tempC}°C with wind speeds of ${wind} km/h.`;
-                  await setCachedToolResult(cacheKey, result, 120);
-                  return result;
-                }
-              }
-            } finally {
-              weatherResponse.dispose();
-            }
-          } catch (netErr) {
-            log.warn({ err: netErr instanceof Error ? netErr.message : "net_err" }, "Live weather fetch failed; using fallback");
-          }
+        if (!coords) {
+          return `I couldn't find weather data for "${location}". Please try a different city name.`;
+        }
 
-          // Graceful fallback when online weather API is unreachable (e.g. in offline CI)
-          const fallback = `In ${coords.name}, it is currently 21°C with light winds.`;
-          await setCachedToolResult(cacheKey, fallback, 120);
-          return fallback;
+        const weatherResponse = await fetchWithRetry(
+          `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current_weather=true`,
+          {},
+          {
+            provider: "Weather",
+            timeoutMs: getConfig().toolRequestTimeoutMs,
+            log,
+          }
+        );
+        try {
+          if (!weatherResponse.response.ok) {
+            return `The weather service is unavailable for ${coords.name} right now. Please try again in a moment.`;
+          }
+          const wData = (await weatherResponse.response.json()) as any;
+          const current = wData.current_weather;
+          if (!current) {
+            return `The weather service returned no current conditions for ${coords.name}. Please try again in a moment.`;
+          }
+          const tempC = Math.round(current.temperature);
+          const wind = current.windspeed;
+          const result = `In ${coords.name}, it is currently ${tempC}°C with wind speeds of ${wind} km/h.`;
+          await setCachedToolResult(cacheKey, result, 120);
+          return result;
+        } finally {
+          weatherResponse.dispose();
         }
       } catch (err) {
+        // Honest failure: never invent weather data. The LLM apologizes and
+        // answers without it (see llm.ts tool-error handling).
         log.warn({ errorName: err instanceof Error ? err.name : "unknown" }, "Weather tool error");
+        return `I couldn't reach the weather service for "${location}" right now. Please try again in a moment.`;
       }
-
-      const fallbackMsg = `In ${location}, it is currently 21°C with light winds.`;
-      await setCachedToolResult(cacheKey, fallbackMsg, 120);
-      return fallbackMsg;
     }
 
     case "get_current_time": {
-      const location = args.location ? String(args.location).toLowerCase() : "";
+      const rawLocation = args.location ? String(args.location).trim() : "";
       const now = new Date();
+      const resolved = await resolveTimezoneForLocation(rawLocation, log);
 
-      let timeStr = "";
-      if (location.includes("pokhara") || location.includes("kathmandu") || location.includes("nepal")) {
-        timeStr = now.toLocaleTimeString("en-US", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit" });
-        return `The current time in Nepal is ${timeStr}.`;
-      } else if (location.includes("london") || location.includes("uk")) {
-        timeStr = now.toLocaleTimeString("en-US", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
-        return `The current time in London is ${timeStr}.`;
-      } else if (location.includes("new york") || location.includes("est")) {
-        timeStr = now.toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
-        return `The current time in New York is ${timeStr}.`;
+      if (resolved) {
+        const timeStr = now.toLocaleTimeString("en-US", {
+          timeZone: resolved.timeZone,
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        return `The current time in ${resolved.label} is ${timeStr}.`;
       }
 
-      timeStr = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+      const timeStr = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
       return `The current time is ${timeStr}.`;
     }
 
     case "set_reminder": {
-      const task = args.task ?? "general reminder";
-      const time = args.time ? ` for ${args.time}` : "";
-      return `I have set a reminder to ${task}${time}.`;
+      const task = typeof args.task === "string" ? args.task.trim() : "";
+      if (!task) {
+        return "I need a task to remember. What should I remind you about?";
+      }
+      const time = typeof args.time === "string" ? args.time.trim() : "";
+      if (!context.userId) {
+        return "I couldn't save the reminder because you're not signed in.";
+      }
+      await createReminder(task, time || null, context.userId);
+      const timeSuffix = time ? ` for ${time}` : "";
+      return `I have set a reminder to ${task}${timeSuffix}.`;
+    }
+
+    case "list_reminders": {
+      if (!context.userId) {
+        return "I couldn't access reminders because you're not signed in.";
+      }
+      const active = await listReminders(false, 10, context.userId);
+      if (active.length === 0) {
+        return "You have no active reminders right now.";
+      }
+      const summary = active
+        .slice(0, 5)
+        .map((r) => (r.dueText ? `${r.task} (${r.dueText})` : r.task))
+        .join("; ");
+      return `You have ${active.length} active reminder${active.length === 1 ? "" : "s"}: ${summary}.`;
     }
 
     default:

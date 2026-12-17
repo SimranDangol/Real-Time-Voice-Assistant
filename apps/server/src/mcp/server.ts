@@ -36,7 +36,7 @@ export function createVoiceMcpServer(): McpServer {
         location: z
           .string()
           .optional()
-          .describe("City or region to check the time for (e.g. Pokhara, London, UTC)"),
+          .describe("City or region to check the time for (e.g. Pokhara, Tokyo, London, UTC)"),
       },
     },
     async ({ location }) => ({
@@ -47,7 +47,7 @@ export function createVoiceMcpServer(): McpServer {
   server.registerTool(
     "set_reminder",
     {
-      description: "Set a reminder for the user with a task description and optional time.",
+      description: "Save a persistent reminder for the user with a task description and optional time.",
       inputSchema: {
         task: z.string().describe("The reminder message or task to remember"),
         time: z
@@ -58,6 +58,17 @@ export function createVoiceMcpServer(): McpServer {
     },
     async ({ task, time }) => ({
       content: [{ type: "text", text: await executeTool("set_reminder", { task, time }) }],
+    })
+  );
+
+  server.registerTool(
+    "list_reminders",
+    {
+      description: "List the user's active saved reminders.",
+      inputSchema: {},
+    },
+    async () => ({
+      content: [{ type: "text", text: await executeTool("list_reminders", {}) }],
     })
   );
 
