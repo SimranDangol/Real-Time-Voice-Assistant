@@ -194,7 +194,7 @@ export default function Home() {
             href="/history"
             className="px-3 py-1 rounded-lg bg-zinc-800/70 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-mono transition-colors cursor-pointer"
           >
-            Previous sessions
+            Dashboard
           </Link>
           <button
             type="button"

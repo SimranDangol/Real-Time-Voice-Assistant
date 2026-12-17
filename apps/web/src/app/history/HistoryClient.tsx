@@ -216,7 +216,7 @@ export function HistoryClient() {
             <Link href="/" className="text-sm text-zinc-300 hover:text-white">
               ← Back
             </Link>
-            <h1 className="text-xl font-semibold tracking-tight text-white">Previous sessions</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-white">Conversation Dashboard</h1>
           </div>
           <button
             type="button"
