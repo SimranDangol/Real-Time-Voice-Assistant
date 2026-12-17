@@ -10,13 +10,13 @@ A browser-based voice assistant targeting **sub-second time-to-first-audio** wit
 
 ## Demo Screenshots
 
-| Login (per-user) | Voice Assistant (signed in) |
+| Login (per-user) | App Preview |
 |---|---|
-| ![Login](docs/screenshots/01-login.png) | ![Home](docs/screenshots/02-home.png) |
+| ![Login](docs/screenshots/01-login.png) | ![App preview](docs/app-preview.png) |
 
-| Working App | Session Detail (resume / export / metrics) |
-|---|---|
-| ![Working app](docs/screenshots/11-app-working.png) | ![Session detail](docs/screenshots/04-dashboard-detail.png) |
+| Session Detail (resume / export / metrics) |
+|---|
+| ![Session detail](docs/screenshots/04-dashboard-detail.png) |
 
 | E2E Test Results & Measured Metrics |
 |---|
