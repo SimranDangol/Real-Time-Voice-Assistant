@@ -3,6 +3,8 @@
 [![CI](https://github.com/SimranDangol/Real-Time-Voice-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/SimranDangol/Real-Time-Voice-Assistant/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 
+[Project Demo Video](https://drive.google.com/file/d/1SFRC8SZb8NjgHoC88B7Zc94DNzHB6wM5/view?usp=sharing)
+
 > First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
 A full-stack, browser-based voice assistant that streams 16 kHz PCM audio over WebSockets for real-time transcription, LLM reasoning, function calling, and streaming text-to-speech. It also supports interruption-aware barge-in, per-user sessions, observability, and MCP tools.
