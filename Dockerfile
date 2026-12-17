@@ -20,7 +20,9 @@ RUN pnpm install --frozen-lockfile
 COPY apps/server ./apps/server
 COPY packages/shared ./packages/shared
 
-RUN pnpm --dir apps/server exec prisma generate --schema prisma/schema.prisma \
+# DATABASE_URL is required by prisma.config.ts but prisma generate does not connect to the DB.
+RUN export DATABASE_URL="postgresql://postgres:pass@localhost:5432/voiceassistant?schema=public" \
+  && pnpm --dir apps/server exec prisma generate --schema prisma/schema.prisma \
   && pnpm --filter @voice-assistant/server build
 
 # Production runtime stage
@@ -45,8 +47,9 @@ COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 
 # Install production-only dependencies
+# DATABASE_URL is required by prisma.config.ts but prisma generate does not connect to the DB.
 RUN pnpm --filter @voice-assistant/server... install --prod --frozen-lockfile \
-  && pnpm --dir apps/server exec prisma generate --schema prisma/schema.prisma
+  && DATABASE_URL="postgresql://postgres:pass@localhost:5432/voiceassistant?schema=public" pnpm --dir apps/server exec prisma generate --schema prisma/schema.prisma
 
 # Run as non-root user for security
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
