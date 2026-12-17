@@ -29,7 +29,8 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-ENV PORT=8080
+# PORT and LOG_FILE_PATH are deliberately NOT set here: they are required,
+# validated configuration supplied by the deployment environment (.env).
 
 RUN corepack enable && corepack prepare pnpm@10.11.1 --activate
 
@@ -41,13 +42,13 @@ COPY eval/package.json ./eval/
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/server/prisma ./apps/server/prisma
 COPY --from=build /app/apps/server/dist ./apps/server/dist
+COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 
 # Install production-only dependencies
-RUN pnpm --filter @voice-assistant/server install --prod --frozen-lockfile \
+RUN pnpm --filter @voice-assistant/server... install --prod --frozen-lockfile \
   && pnpm --dir apps/server exec prisma generate --schema prisma/schema.prisma
 
 # Run as non-root user for security
-ENV LOG_FILE_PATH=/tmp/voice-assistant/server.log
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN mkdir -p /tmp/voice-assistant /home/node/.cache \
   && chown -R node:node /app /tmp/voice-assistant /home/node
@@ -56,6 +57,6 @@ USER node
 EXPOSE 8080
 
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
-  CMD wget --spider -q http://localhost:8080/health || exit 1
+  CMD wget --spider -q http://127.0.0.1:${PORT}/health || exit 1
 
 CMD ["sh", "-c", "pnpm --dir apps/server exec prisma migrate deploy --schema prisma/schema.prisma && node apps/server/dist/index.js"]

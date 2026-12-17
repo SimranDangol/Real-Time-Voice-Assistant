@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "node -e \"const fs = require('fs'); fs.rmSync('.next', { recursive: true, force: true });\" && next build",
+    "dev": "pnpm --dir ../../packages/shared build && next dev --turbopack",
+    "build": "pnpm --dir ../../packages/shared build && node -e \"const fs = require('fs'); fs.rmSync('.next', { recursive: true, force: true });\" && next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "pnpm --dir ../../packages/shared build && tsc --noEmit"
   },
   "dependencies": {
+    "@voice-assistant/shared": "workspace:*",
     "next": "^15.3.9",
     "react": "19.0.0",
     "react-dom": "19.0.0"

@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  transpilePackages: ["@voice-assistant/shared"],
   // Allow the browser to connect to the local server WebSocket
   async headers() {
     return [
