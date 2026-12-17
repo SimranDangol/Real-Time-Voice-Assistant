@@ -43,6 +43,7 @@ COPY apps/web/package.json ./apps/web/
 COPY eval/package.json ./eval/
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/server/prisma ./apps/server/prisma
+COPY apps/server/prisma.config.ts ./apps/server/prisma.config.ts
 COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 

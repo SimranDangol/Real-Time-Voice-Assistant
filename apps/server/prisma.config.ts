@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import { defineConfig } from "prisma/config";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "../..");
+const repoRoot = path.resolve(__dirname, "../../..");
 
 // Load env files for CLI usage (no defaults; values come from env/.env).
 dotenv.config({ path: path.join(repoRoot, ".env") });

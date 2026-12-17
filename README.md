@@ -3,8 +3,6 @@
 [![CI](https://github.com/SimranDangol/Real-Time-Voice-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/SimranDangol/Real-Time-Voice-Assistant/actions/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 
-[Live Demo](https://real-time-voice-assistant-acno.vercel.app/) · [GitHub](https://github.com/SimranDangol) · [Report an Issue](https://github.com/SimranDangol/Real-Time-Voice-Assistant/issues)
-
 > First response may take 30–60s if the Render backend is waking from sleep (free tier). Subsequent requests are fast.
 
 A full-stack, browser-based voice assistant that streams 16 kHz PCM audio over WebSockets for real-time transcription, LLM reasoning, function calling, and streaming text-to-speech. It also supports interruption-aware barge-in, per-user sessions, observability, and MCP tools.
@@ -17,6 +15,13 @@ A full-stack, browser-based voice assistant that streams 16 kHz PCM audio over W
 - **Low-latency voice output:** 877ms p50 TTFA in the recorded evaluation.
 - **Atomic barge-in:** aborts in-flight LLM/TTS work and flushes browser playback.
 - **Production-oriented backend:** authenticated per-user sessions, PostgreSQL persistence, Redis/BullMQ, Prometheus metrics, Docker, and CI.
+
+### Hardest Challenges & Solutions
+
+- **Reducing end-to-end voice latency:** Waiting for complete ASR, LLM, and TTS responses would have been too slow. I used streaming PCM ingestion, early ASR finalization, streamed LLM tokens, sentence-level chunking, and immediate TTS dispatch to reach 877ms p50 TTFA.
+- **Interrupting speech safely:** Barge-in can arrive while network streams and browser audio are active. I used `AbortController` to cancel LLM/TTS work, session state transitions to coordinate interruption, and a control event to flush the browser playback buffer.
+- **Balancing real-time and persistence:** Synchronous database writes could block the voice hot path. I kept audio/transcription/response orchestration in-process and moved heavier post-call persistence and background work to asynchronous flows.
+- **Reliable deployment configuration:** Prisma 7 configuration and migration environment handling differed across local and container environments. I centralized database URL handling in `prisma.config.ts`, included the config in the runtime image, and made CI/Docker startup environment-explicit.
 
 ### Tech Stack
 
