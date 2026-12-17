@@ -99,10 +99,5 @@ export async function fetchWithRetry(
   throw new Error(`${options.provider} request failed after retry`);
 }
 
-export function getTimeoutMs(name: string, fallback: number): number {
-  const value = Number(process.env[name] ?? fallback);
-  if (!Number.isInteger(value) || value < 1000 || value > 120_000) {
-    throw new Error(`${name} must be an integer between 1000 and 120000`);
-  }
-  return value;
-}
+// NOTE: timeouts are required, validated config values (see ../config.ts).
+// There is intentionally no env-reading helper with a fallback default here.

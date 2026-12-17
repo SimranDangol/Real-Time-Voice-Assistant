@@ -1,10 +1,11 @@
 import pino from "pino";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { getConfig } from "./config.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const logFilePath = process.env.LOG_FILE_PATH || path.resolve(__dirname, "../server.log");
+const config = getConfig();
+
+const logFilePath = path.resolve(config.logFilePath);
 
 // Ensure log file directory exists
 const logDir = path.dirname(logFilePath);
@@ -15,9 +16,10 @@ if (!fs.existsSync(logDir)) {
 // Write structured logs for latency reports and operational diagnostics.
 const fileStream = fs.createWriteStream(logFilePath, { flags: "a" });
 
-// Pretty console logging in development, raw stream in production
+// Human-readable console output only in development; structured stdout in
+// every other environment (staging/production/test log aggregation).
 const consoleTransport =
-  process.env.NODE_ENV !== "production"
+  config.nodeEnv === "development"
     ? pino.transport({
         target: "pino-pretty",
         options: { colorize: true, translateTime: "HH:MM:ss", ignore: "pid,hostname" },
@@ -26,10 +28,10 @@ const consoleTransport =
 
 export const logger = pino(
   {
-    level: process.env.LOG_LEVEL || "info",
+    level: config.logLevel,
   },
   pino.multistream([
-    { stream: consoleTransport, level: "info" },
-    { stream: fileStream, level: "info" },
-  ])
+    { stream: consoleTransport, level: config.logLevel },
+    { stream: fileStream, level: config.logLevel },
+  ]),
 );

@@ -1,14 +1,17 @@
 import * as Sentry from "@sentry/node";
+import { getConfig } from "./config.js";
 
 let enabled = false;
 
 export function initErrorReporting(): void {
-  const dsn = process.env.SENTRY_DSN?.trim();
-  if (!dsn) return;
+  const config = getConfig();
+  // Explicit opt-in integration: an unset SENTRY_DSN disables reporting.
+  // No DSN or environment value is ever invented.
+  if (config.sentryDsn === undefined) return;
 
   Sentry.init({
-    dsn,
-    environment: process.env.NODE_ENV ?? "development",
+    dsn: config.sentryDsn,
+    environment: config.nodeEnv,
     beforeSend(event) {
       if (event.request) {
         event.request.data = undefined;
@@ -21,11 +24,12 @@ export function initErrorReporting(): void {
 
       event.breadcrumbs = undefined;
       const secrets = [
-        process.env.DEEPGRAM_API_KEY,
-        process.env.GROQ_API_KEY,
-        process.env.OPENAI_API_KEY,
-        process.env.CARTESIA_API_KEY,
-        process.env.ELEVENLABS_API_KEY,
+        config.deepgramApiKey,
+        config.groq?.apiKey,
+        config.openai?.apiKey,
+        config.cartesia?.apiKey,
+        config.elevenLabs?.apiKey,
+        config.jwtSecret,
       ].filter((secret): secret is string => Boolean(secret));
       const redact = (value: string) =>
         secrets.reduce((sanitized, secret) => sanitized.replaceAll(secret, "[REDACTED]"), value);
