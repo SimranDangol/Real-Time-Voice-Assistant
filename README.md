@@ -299,6 +299,54 @@ The evaluation pipeline measures empirical latency percentiles from structured s
 
 *Audio format verified: 35/35 valid 16,000 Hz 16-bit Mono PCM WAVs (110.0 seconds total audio).*
 
+### 3. Benchmark Methodology & Reproducibility
+
+To reproduce these results reliably on your own machine:
+
+| Parameter | Configuration Used |
+|---|---|
+| **Environment** | Local warm Node.js server (`apps/server`) with local/reachable Redis & Postgres (not the sleeping Render free-tier container) |
+| **ASR** | Deepgram `nova-3`, `ASR_LANGUAGE=en-US`, `ASR_ENDPOINTING_MS=300` |
+| **LLM** | Configured via `LLM_PROVIDER` (`groq` or `openai`) with streaming enabled |
+| **TTS** | `TTS_STREAMING_MODE=sentence` (use `buffered` when recording a baseline with `--compare`) |
+| **Audio Corpus** | 35 WAV files in `eval/recordings/` (16 kHz, 16-bit, mono PCM; 110.0 s total), mapped in `eval/recordings/manifest.json` |
+| **Latency Sample** | `N = 99` turns across 8 warm sessions, emitted as pino JSON logs (`"msg":"Turn metrics"`) to `LOG_FILE_PATH` |
+| **Metric Definition** | **TTFA** = wall-clock ms from `speech_final` (end of user speech) to first audio byte emitted; **WER** = `(S + D + I) / N_ref` via Levenshtein distance |
+
+**Reproduce step-by-step:**
+
+```bash
+# 1. Start the server warm with TTS_STREAMING_MODE=sentence and send real voice/text turns
+#    so structured "Turn metrics" lines are written to apps/server/server.log.
+
+# 2. Compute p50 / p75 / p95 latency percentiles from server.log
+pnpm --dir eval latency
+# Optional: compare against a baseline log recorded with TTS_STREAMING_MODE=buffered
+tsx eval/latency-report.ts --log apps/server/server.log --compare apps/server/baseline.log
+
+# 3. Validate WAV format headers & compute WER from manifest.json
+pnpm --dir eval wer
+
+# 4. Run live Deepgram Nova-3 ASR transcription (requires DEEPGRAM_API_KEY in process env; does not read .env)
+DEEPGRAM_API_KEY=your_key pnpm --dir eval wer:live -- --save
+```
+
+*Note:* When reproducing on different hardware or regions, record your CPU/RAM, Node version, provider/model IDs, and geographic region alongside the output — LLM and TTS network RTT dominate end-to-end TTFA, while CPU specs mainly affect local audio handling and container startup.
+
+### 4. Hosted Free-Tier Deployment vs. Measured Benchmark
+
+The **877 ms p50 TTFA** benchmark reflects **warm, steady-state sessions**, whereas the hosted free-tier deployment introduces additional overhead that visitors may notice:
+
+| Factor | Measured Benchmark (Warm) | Hosted Free-Tier (Render) |
+|---|---|---|
+| **Cold start** | `0 s` (server already running) | **30–60 s** first-request delay after idle spin-down |
+| **CPU / memory** | Unthrottled local dev host | Shared/limited free-tier vCPU; occasional jitter under load |
+| **Network hops** | Minimal local client ↔ server RTT | Extra internet RTT across Browser ↔ Render ↔ Deepgram / LLM / TTS |
+| **State & DB** | Warm Postgres / Redis connections | Initial connection setup after wake-up |
+| **Steady-state turns** | **877 ms p50** (1 793 ms p95) | Comparable to warm results *after* wake-up, plus cross-region RTT (typically +100–400 ms) |
+
+Use the hosted link to test functionality and barge-in behavior, and run `eval/latency-report.ts` against a warm, dedicated instance in the same region as your ASR/LLM/TTS providers to evaluate production latency.
+
 ---
 
 ## Voice Tools & MCP (Model Context Protocol)
