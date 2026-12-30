@@ -66,7 +66,7 @@ sequenceDiagram
     LLM-->>SC: Token stream ("It's 21 degrees.")
     SC-->>SM: Sentence 1 boundary complete
     SM->>TTS: Send Sentence 1 (markSentence1)
-    SM->>SM: setState("speaking") (TTFA hit: 877ms)
+    SM->>SM: setState("speaking") (warm local p50 TTFA: 877 ms)
     TTS-->>WS: Audio chunks
     WS-->>User: Plays audio
 
@@ -82,7 +82,7 @@ sequenceDiagram
 
 **How the Real-Time Pipeline Works:**
 1. **Streaming Audio Ingestion (Steps 1–3):** 16kHz PCM audio flows continuously from the browser AudioWorklet over the WebSocket to Deepgram Nova-3. Deepgram emits interim transcripts and fires `speech_final` as soon as 300ms endpointing silence is detected.
-2. **Early Sentence Chunking (Steps 4–11):** The LLM streams tokens immediately. Rather than waiting for the complete answer, `SentenceChunker` slices the stream at sentence punctuation (`.`, `!`, `?`) and dispatches **Sentence 1** to TTS immediately. This hits our **877ms p50 Time-to-First-Audio (TTFA)**.
+2. **Early Sentence Chunking (Steps 4–11):** The LLM streams tokens immediately. Rather than waiting for the complete answer, `SentenceChunker` slices the stream at sentence punctuation (`.`, `!`, `?`) and dispatches **Sentence 1** to TTS immediately. This achieves **877 ms p50 TTFA in warm local sessions**.
 3. **Atomic Barge-In Interruption (Steps 12–18):** When user speech is detected during assistant playback, `SessionManager` fires `AbortController.abort()`, terminating in-flight LLM HTTP and TTS connections atomically. A control event signals the browser to wipe its playback buffer, and dialogue history is cleanly pruned to only spoken words.
 
 ---

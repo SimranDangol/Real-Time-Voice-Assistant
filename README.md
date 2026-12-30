@@ -9,18 +9,18 @@
 
 A full-stack, browser-based voice assistant that streams 16 kHz PCM audio over WebSockets for real-time transcription, LLM reasoning, function calling, and streaming text-to-speech. It also supports interruption-aware barge-in, per-user sessions, observability, and MCP tools.
 
-> **Sub-second performance verified:** p50 Time-to-First-Audio (TTFA) of **877ms** with 10.3% WER across multi-condition benchmarks.
+> **877 ms p50 TTFA in warm local sessions** (10.3% WER across 35 multi-condition recordings; see cold-start note above for Render free-tier hosting).
 
 ### Key Achievements
 
 - **Streaming real-time pipeline:** Browser AudioWorklet → WebSocket → Deepgram Nova-3 ASR → streaming LLM → sentence-chunked TTS.
-- **Low-latency voice output:** 877ms p50 TTFA in the recorded evaluation.
+- **Low-latency voice output:** 877 ms p50 TTFA in warm local sessions (1 793 ms p95).
 - **Atomic barge-in:** aborts in-flight LLM/TTS work and flushes browser playback.
 - **Production-oriented backend:** authenticated per-user sessions, PostgreSQL persistence, Redis/BullMQ, Prometheus metrics, Docker, and CI.
 
 ### Hardest Challenges & Solutions
 
-- **Reducing end-to-end voice latency:** Waiting for complete ASR, LLM, and TTS responses would have been too slow. I used streaming PCM ingestion, early ASR finalization, streamed LLM tokens, sentence-level chunking, and immediate TTS dispatch to reach 877ms p50 TTFA.
+- **Reducing end-to-end voice latency:** Waiting for complete ASR, LLM, and TTS responses would have been too slow. I used streaming PCM ingestion, early ASR finalization, streamed LLM tokens, sentence-level chunking, and immediate TTS dispatch to reach 877 ms p50 TTFA in warm local sessions.
 - **Interrupting speech safely:** Barge-in can arrive while network streams and browser audio are active. I used `AbortController` to cancel LLM/TTS work, session state transitions to coordinate interruption, and a control event to flush the browser playback buffer.
 - **Balancing real-time and persistence:** Synchronous database writes could block the voice hot path. I kept audio/transcription/response orchestration in-process and moved heavier post-call persistence and background work to asynchronous flows.
 - **Reliable deployment configuration:** Prisma 7 configuration and migration environment handling differed across local and container environments. I centralized database URL handling in `prisma.config.ts`, included the config in the runtime image, and made CI/Docker startup environment-explicit.
@@ -73,7 +73,7 @@ A full-stack, browser-based voice assistant that streams 16 kHz PCM audio over W
 
 The evaluation pipeline measures empirical latency percentiles from structured server logs and word error rates (WER) across 35 multi-condition acoustic recordings.
 
-### 1. Latency Percentiles (N=99 turns across 8 sessions)
+### 1. Latency Percentiles (N=99 turns across 8 warm local sessions)
 
 | Stage | Metric | p50 | p75 | p95 | Target |
 |---|---|---|---|---|---|
@@ -299,7 +299,7 @@ See **[docs/setup.md](docs/setup.md)** for installation, required environment va
 ## Reflection & Future Evolution
 
 ### What worked well
-- **Sentence-chunked streaming** (SentenceChunker → TTS pipeline) was the single biggest latency win — first audio plays in ~877 ms p50 because TTS starts on the first sentence boundary rather than waiting for the full LLM reply.
+- **Sentence-chunked streaming** (SentenceChunker → TTS pipeline) was the single biggest latency win — first audio plays in 877 ms p50 TTFA in warm local sessions because TTS starts on the first sentence boundary rather than waiting for the full LLM reply.
 - **AbortController-based barge-in** is clean and reliable; aborting the LLM fetch and closing the TTS stream in a single signal is simpler than a flag-polling approach.
 - **Redis in-memory fallback** kept all tests green in CI without a live Redis instance.
 
