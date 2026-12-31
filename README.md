@@ -77,7 +77,7 @@ The evaluation pipeline measures empirical latency percentiles from structured s
 
 | Stage | Metric | p50 | p75 | p95 | Target |
 |---|---|---|---|---|---|
-| **Time to First Audio (TTFA)** | Turn end $\rightarrow$ audio start | **877 ms** | 1004 ms | 1793 ms | $\le$ 1000 ms ✅ |
+| **Time to First Audio (TTFA)** | Turn end $\rightarrow$ audio start | **877 ms** | 1004 ms | 1793 ms | $\le$ 1000 ms — p50 ✅, p95 ❌ |
 | **LLM Time to First Token (TTFT)** | Prompt sent $\rightarrow$ token 1 | **503 ms** | 674 ms | 1740 ms | 200–500 ms |
 | **Sentence 1 Complete** | Token 1 $\rightarrow$ sentence boundary | **356 ms** | 675 ms | 1793 ms | +100–300 ms |
 | **Total LLM Duration** | Full response generation | **1321 ms** | 1598 ms | 1797 ms | — |
